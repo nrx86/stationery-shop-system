@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Stationery Shop | Inventory</title>
+
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+
+<body>
+
+    <header class="topbar">
+        <div class="brand">
+            <span class="brand-mark">S.</span>
+            <span>Stationery Shop</span>
+        </div>
+
+        <span class="system-label">INVENTORY MANAGEMENT</span>
+    </header>
+
+    <main class="container">
+
+        <section class="page-heading">
+            <div>
+                <p class="eyebrow">SHOP MANAGEMENT</p>
+                <h1>Product Inventory</h1>
+                <p class="subtitle">
+                    Manage and monitor your stationery products.
+                </p>
+            </div>
+
+            <div class="date-label">PRODUCT CATALOGUE</div>
+        </section>
+
+        <section class="inventory-section">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Available Products</h2>
+                    <p>Current product records and stock levels.</p>
+                </div>
+
+                <span id="product-count">Loading products...</span>
+            </div>
+
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>PRODUCT ID</th>
+                            <th>PRODUCT NAME</th>
+                            <th>UNIT PRICE</th>
+                            <th>AVAILABLE STOCK</th>
+                            <th>STATUS</th>
+                        </tr>
+                    </thead>
+
+                    <tbody id="product-list">
+                        <tr>
+                            <td colspan="5">Loading inventory...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+        </section>
+
+    </main>
+
+    <footer>
+        <p>Stationery Shop Management System</p>
+    </footer>
+
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+    
+</body>
+
+</html>
