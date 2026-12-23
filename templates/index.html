@@ -43,7 +43,13 @@
                     <p>Current product records and stock levels.</p>
                 </div>
 
-                <span id="product-count">Loading products...</span>
+                <div class="inventory-actions">
+                    <span id="product-count">Loading products...</span>
+
+                    <button id="add-product-btn" class="primary-btn">
+                        + Add Product
+                    </button>
+                </div>
             </div>
 
             <div class="table-wrapper">
@@ -55,16 +61,66 @@
                             <th>UNIT PRICE</th>
                             <th>AVAILABLE STOCK</th>
                             <th>STATUS</th>
+                            <th>ACTIONS</th>
                         </tr>
                     </thead>
 
                     <tbody id="product-list">
                         <tr>
-                            <td colspan="5">Loading inventory...</td>
+                            <td colspan="6">Loading inventory...</td>
                         </tr>
                     </tbody>
                 </table>
             </div>
+
+        </section>
+
+        <section id="product-form-section" class="product-form-section" hidden>
+
+            <div class="section-heading">
+                <div>
+                    <h2 id="form-title">Add New Product</h2>
+                    <p>Enter the product details below.</p>
+                </div>
+            </div>
+
+            <p id="form-message" role="status" aria-live="polite"></p>
+
+            <form id="product-form">
+
+                <div class="form-group">
+                    <label for="product-id">Product ID</label>
+                    <input type="text" id="product-id" name="id" placeholder="Example: P006" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="product-name">Product Name</label>
+                    <input type="text" id="product-name" name="name" placeholder="Enter product name" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="product-price">Unit Price (₹)</label>
+                    <input type="number" id="product-price" name="price" min="0" step="0.01" placeholder="Enter price"
+                        required>
+                </div>
+
+                <div class="form-group">
+                    <label for="product-quantity">Available Quantity</label>
+                    <input type="number" id="product-quantity" name="quantity" min="0" step="1"
+                        placeholder="Enter quantity" required>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" id="save-product-btn" class="primary-btn">
+                        Save Product
+                    </button>
+
+                    <button type="button" id="cancel-form-btn" class="secondary-btn">
+                        Cancel
+                    </button>
+                </div>
+
+            </form>
 
         </section>
 
@@ -75,7 +131,7 @@
     </footer>
 
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
-    
+
 </body>
 
 </html>
