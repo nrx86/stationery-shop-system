@@ -1,0 +1,33 @@
+
+[
+    {
+        "id": "P001",
+        "name": "Notebook",
+        "price": 50.00,
+        "quantity": 100
+    },
+    {
+        "id": "P002",
+        "name": "Blue Pen",
+        "price": 10.00,
+        "quantity": 200
+    },
+    {
+        "id": "P003",
+        "name": "Pencil",
+        "price": 5.00,
+        "quantity": 150
+    },
+    {
+        "id": "P004",
+        "name": "Eraser",
+        "price": 5.00,
+        "quantity": 80
+    },
+    {
+        "id": "P005",
+        "name": "Geometry Box",
+        "price": 120.00,
+        "quantity": 30
+    }
+]
