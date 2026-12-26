@@ -1,4 +1,15 @@
 
+// ==========================================
+// STATIONERY SHOP BILLING & INVENTORY SYSTEM
+// ==========================================
+
+
+// ==========================================
+// 1. DOM ELEMENTS
+// ==========================================
+
+// Inventory
+
 const productList = document.getElementById("product-list");
 const productCount = document.getElementById("product-count");
 
@@ -16,10 +27,38 @@ const cancelFormBtn = document.getElementById("cancel-form-btn");
 const formMessage = document.getElementById("form-message");
 const saveProductBtn = document.getElementById("save-product-btn");
 
+// Billing
+
+const inventoryTabBtn = document.getElementById("inventory-tab-btn");
+const billingTabBtn = document.getElementById("billing-tab-btn");
+
+const inventoryTabPanel = document.getElementById("inventory-tab-panel");
+const billingTabPanel = document.getElementById("billing-tab-panel");
+
+const billingSearchInput = document.getElementById("billing-search-input");
+const billingProductList = document.getElementById("billing-product-list");
+const billingCartItems = document.getElementById("billing-cart-items");
+
+
+// ==========================================
+// 2. APPLICATION STATE
+// ==========================================
+
 let editingProductId = null;
+let cart = [];
+let billingProducts = [];
+let billingProductsLoaded = false;
 
 
-// Display form messages
+// ==========================================
+// 3. SHARED HELPERS
+// ==========================================
+
+function sortProducts(products) {
+    return [...products].sort((a, b) =>
+        String(a.id).localeCompare(String(b.id))
+    );
+}
 
 function showFormMessage(message, type) {
     formMessage.textContent = message;
@@ -27,7 +66,9 @@ function showFormMessage(message, type) {
 }
 
 
-// Load and display products
+// ==========================================
+// 4. INVENTORY — LOAD PRODUCTS
+// ==========================================
 
 async function loadProducts() {
     try {
@@ -43,10 +84,12 @@ async function loadProducts() {
             throw new Error("Invalid product data received.");
         }
 
-        productList.innerHTML = "";
-        productCount.textContent = `${products.length} products`;
+        const sortedProducts = sortProducts(products);
 
-        products.forEach((product) => {
+        productList.innerHTML = "";
+        productCount.textContent = `${sortedProducts.length} products`;
+
+        sortedProducts.forEach(product => {
             const row = document.createElement("tr");
 
             const idCell = document.createElement("td");
@@ -67,8 +110,6 @@ async function loadProducts() {
             const statusCell = document.createElement("td");
             statusCell.textContent =
                 product.quantity > 0 ? "In Stock" : "Out of Stock";
-
-            // Create action buttons
 
             const actionsCell = document.createElement("td");
             actionsCell.classList.add("actions-cell");
@@ -109,7 +150,6 @@ async function loadProducts() {
 
     } catch (error) {
         productCount.textContent = "Unable to load products";
-
         productList.innerHTML = "";
 
         const row = document.createElement("tr");
@@ -128,13 +168,14 @@ async function loadProducts() {
 }
 
 
-// Open form for adding a product
+// ==========================================
+// 5. INVENTORY — PRODUCT FORM
+// ==========================================
 
 function openAddForm() {
     editingProductId = null;
 
     productForm.reset();
-
     productIdInput.readOnly = false;
 
     formTitle.textContent = "Add New Product";
@@ -149,9 +190,6 @@ function openAddForm() {
         block: "start"
     });
 }
-
-
-// Open form for editing a product
 
 function openEditForm(product) {
     editingProductId = product.id;
@@ -176,14 +214,10 @@ function openEditForm(product) {
     });
 }
 
-
-// Close and reset the product form
-
 function closeProductForm() {
     productForm.reset();
 
     editingProductId = null;
-
     productIdInput.readOnly = false;
 
     formMessage.textContent = "";
@@ -193,9 +227,11 @@ function closeProductForm() {
 }
 
 
-// Add or update a product
+// ==========================================
+// 6. INVENTORY — SAVE PRODUCT
+// ==========================================
 
-productForm.addEventListener("submit", async (event) => {
+productForm.addEventListener("submit", async event => {
     event.preventDefault();
 
     if (!productForm.reportValidity()) {
@@ -222,7 +258,7 @@ productForm.addEventListener("submit", async (event) => {
 
     try {
         const response = await fetch(url, {
-            method: method,
+            method,
             headers: {
                 "Content-Type": "application/json"
             },
@@ -237,13 +273,21 @@ productForm.addEventListener("submit", async (event) => {
 
         const refreshed = await loadProducts();
 
-        if (refreshed) {
-            closeProductForm();
-        } else {
+        if (!refreshed) {
             showFormMessage(
-                "Product saved successfully, but the inventory could not refresh. Please reload the page.",
-                "success"
+                "Product saved, but inventory could not refresh. Please reload.",
+                "error"
             );
+            return;
+        }
+
+        closeProductForm();
+
+        // Invalidate billing cache after product changes.
+        billingProductsLoaded = false;
+
+        if (!billingTabPanel.hidden) {
+            await loadBillingProducts(true);
         }
 
     } catch (error) {
@@ -257,7 +301,9 @@ productForm.addEventListener("submit", async (event) => {
 });
 
 
-// Delete a product
+// ==========================================
+// 7. INVENTORY — DELETE PRODUCT
+// ==========================================
 
 async function deleteProduct(product) {
     const confirmed = confirm(
@@ -282,12 +328,24 @@ async function deleteProduct(product) {
             throw new Error(result.error || "Unable to delete product.");
         }
 
+        // Remove the deleted product from the cart.
+        cart = cart.filter(item => item.id !== product.id);
+
+        renderCart();
+
         const refreshed = await loadProducts();
 
         if (!refreshed) {
             alert(
-                "Product deleted successfully, but the inventory could not refresh. Please reload the page."
+                "Product deleted, but inventory could not refresh. Please reload."
             );
+        }
+
+        // Refresh billing product data.
+        billingProductsLoaded = false;
+
+        if (!billingTabPanel.hidden) {
+            await loadBillingProducts(true);
         }
 
     } catch (error) {
@@ -297,13 +355,293 @@ async function deleteProduct(product) {
 }
 
 
-// Button event listeners
+// ==========================================
+// 8. INVENTORY — EVENT LISTENERS
+// ==========================================
 
 addProductBtn.addEventListener("click", openAddForm);
-
 cancelFormBtn.addEventListener("click", closeProductForm);
 
 
-// Initial inventory loading
+// ==========================================
+// 9. BILLING — TAB NAVIGATION
+// ==========================================
+
+function switchTab(activeTab) {
+    const showInventory = activeTab === "inventory";
+
+    inventoryTabPanel.hidden = !showInventory;
+    billingTabPanel.hidden = showInventory;
+
+    inventoryTabBtn.classList.toggle("active", showInventory);
+    billingTabBtn.classList.toggle("active", !showInventory);
+
+    inventoryTabBtn.setAttribute("aria-selected", showInventory);
+    billingTabBtn.setAttribute("aria-selected", !showInventory);
+
+    if (!showInventory) {
+        loadBillingProducts();
+    }
+}
+
+inventoryTabBtn.addEventListener("click", () => {
+    switchTab("inventory");
+});
+
+billingTabBtn.addEventListener("click", () => {
+    switchTab("billing");
+});
+
+
+// ==========================================
+// 10. BILLING — LOAD PRODUCTS
+// ==========================================
+
+async function loadBillingProducts(forceRefresh = false) {
+    if (billingProductsLoaded && !forceRefresh) {
+        return;
+    }
+
+    try {
+        const response = await fetch("/api/products");
+
+        if (!response.ok) {
+            throw new Error("Could not load products.");
+        }
+
+        const products = await response.json();
+
+        if (!Array.isArray(products)) {
+            throw new Error("Invalid product data received.");
+        }
+
+        billingProducts = sortProducts(products);
+
+        // Synchronise existing cart entries with current inventory.
+        const latestProducts = new Map(
+            billingProducts.map(product => [product.id, product])
+        );
+
+        cart = cart
+            .filter(item => latestProducts.has(item.id))
+            .map(item => {
+                const latestProduct = latestProducts.get(item.id);
+
+                return {
+                    ...item,
+                    name: latestProduct.name,
+                    price: Number(latestProduct.price)
+                };
+            });
+
+        billingProductsLoaded = true;
+
+        renderBillingProducts();
+        renderCart();
+
+    } catch (error) {
+        billingProductsLoaded = false;
+
+        billingProductList.textContent = "Unable to load products.";
+
+        console.error("Billing product loading error:", error);
+    }
+}
+
+
+// ==========================================
+// 11. BILLING — SEARCH AND DISPLAY PRODUCTS
+// ==========================================
+
+function renderBillingProducts() {
+    const searchTerm = billingSearchInput.value.trim().toLowerCase();
+
+    billingProductList.innerHTML = "";
+
+    const filteredProducts = billingProducts.filter(product => {
+        const name = String(product.name).toLowerCase();
+        const id = String(product.id).toLowerCase();
+
+        return (
+            name.includes(searchTerm) ||
+            id.includes(searchTerm)
+        );
+    });
+
+    if (filteredProducts.length === 0) {
+        billingProductList.textContent = "No matching products found.";
+        return;
+    }
+
+    filteredProducts.forEach(product => {
+        const productCard = document.createElement("div");
+        productCard.className = "billing-product-card";
+
+        const details = document.createElement("div");
+
+        const name = document.createElement("h3");
+        name.textContent = product.name;
+
+        const id = document.createElement("p");
+        id.className = "product-id";
+        id.textContent = `Product ID: ${product.id}`;
+
+        const price = document.createElement("p");
+        price.textContent =
+            `₹${Number(product.price).toFixed(2)}`;
+
+        const stock = document.createElement("small");
+        stock.textContent = `Available: ${product.quantity}`;
+
+        details.append(name, id, price, stock);
+
+        const addButton = document.createElement("button");
+        addButton.type = "button";
+        addButton.className = "add-to-cart-btn";
+        addButton.textContent = "Add";
+
+        addButton.addEventListener("click", () => {
+            addToCart(product);
+        });
+
+        productCard.append(details, addButton);
+
+        billingProductList.appendChild(productCard);
+    });
+}
+
+
+// ==========================================
+// 12. BILLING — SEARCH EVENT
+// ==========================================
+
+billingSearchInput.addEventListener("input", renderBillingProducts);
+
+
+// ==========================================
+// 13. BILLING — ADD PRODUCT TO CART
+// ==========================================
+
+function addToCart(product) {
+    const existingItem = cart.find(
+        item => item.id === product.id
+    );
+
+    if (existingItem) {
+        existingItem.quantity += 1;
+
+    } else {
+        cart.push({
+            id: product.id,
+            name: product.name,
+            price: Number(product.price),
+            quantity: 1
+        });
+    }
+
+    renderCart();
+}
+
+
+// ==========================================
+// 14. BILLING — DISPLAY CART
+// ==========================================
+
+function renderCart() {
+    billingCartItems.innerHTML = "";
+
+    if (cart.length === 0) {
+        billingCartItems.textContent = "No products added yet.";
+        return;
+    }
+
+    cart.forEach(item => {
+        const cartItem = document.createElement("div");
+        cartItem.className = "cart-item";
+
+        const details = document.createElement("div");
+
+        const name = document.createElement("h4");
+        name.textContent = item.name;
+
+        const price = document.createElement("p");
+        price.textContent =
+            `₹${item.price.toFixed(2)} × ${item.quantity}`;
+
+        details.append(name, price);
+
+        const controls = document.createElement("div");
+        controls.className = "cart-controls";
+
+        const decreaseBtn = document.createElement("button");
+        decreaseBtn.type = "button";
+        decreaseBtn.textContent = "−";
+
+        decreaseBtn.setAttribute(
+            "aria-label",
+            `Decrease ${item.name} quantity`
+        );
+
+        decreaseBtn.addEventListener("click", () => {
+            updateCartQuantity(item.id, -1);
+        });
+
+        const quantity = document.createElement("span");
+        quantity.textContent = item.quantity;
+
+        const increaseBtn = document.createElement("button");
+        increaseBtn.type = "button";
+        increaseBtn.textContent = "+";
+
+        increaseBtn.setAttribute(
+            "aria-label",
+            `Increase ${item.name} quantity`
+        );
+
+        increaseBtn.addEventListener("click", () => {
+            updateCartQuantity(item.id, 1);
+        });
+
+        controls.append(
+            decreaseBtn,
+            quantity,
+            increaseBtn
+        );
+
+        cartItem.append(details, controls);
+
+        billingCartItems.appendChild(cartItem);
+    });
+}
+
+
+// ==========================================
+// 15. BILLING — UPDATE CART QUANTITY
+// ==========================================
+
+function updateCartQuantity(productId, change) {
+    const item = cart.find(
+        product => product.id === productId
+    );
+
+    if (!item) {
+        return;
+    }
+
+    item.quantity += change;
+
+    if (item.quantity <= 0) {
+        cart = cart.filter(
+            product => product.id !== productId
+        );
+    }
+
+    renderCart();
+}
+
+
+// ==========================================
+// 16. INITIAL APPLICATION LOAD
+// ==========================================
 
 loadProducts();

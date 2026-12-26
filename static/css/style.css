@@ -401,3 +401,233 @@ footer {
         transition-duration: 0.01ms !important;
     }
 }
+
+/* Main Navigation */
+
+.main-navigation {
+    display: flex;
+    gap: 28px;
+    padding: 0 7%;
+    border-bottom: 1px solid var(--border);
+}
+
+.nav-tab {
+    position: relative;
+    padding: 16px 4px;
+    border: none;
+    background: transparent;
+    color: var(--secondary);
+    font-family: var(--body-font);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color 0.2s ease;
+}
+
+.nav-tab:hover {
+    color: var(--text);
+}
+
+.nav-tab.active {
+    color: #263b32;
+}
+
+.nav-tab.active::after {
+    position: absolute;
+    right: 0;
+    bottom: -1px;
+    left: 0;
+    height: 2px;
+    background: #263b32;
+    content: "";
+}
+
+.nav-tab:focus-visible {
+    outline: 2px solid #263b32;
+    outline-offset: 3px;
+}
+
+/* Billing Workspace */
+
+.billing-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr);
+    gap: 24px;
+    align-items: start;
+}
+
+.billing-products,
+.billing-cart {
+    border: 1px solid var(--border);
+    background: var(--background);
+}
+
+.billing-search {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 20px 24px;
+}
+
+.billing-search label {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.billing-search input {
+    width: 100%;
+    padding: 12px;
+    border: 1px solid var(--border);
+    font-family: var(--body-font);
+    font-size: 14px;
+}
+
+#billing-product-list,
+#billing-cart-items {
+    padding: 20px 24px;
+}
+
+.bill-summary {
+    margin: 0 24px 24px;
+    padding: 18px;
+    background: var(--surface);
+}
+
+.bill-summary h3 {
+    margin-top: 0;
+    font-family: var(--heading-font);
+    font-weight: 500;
+}
+
+@media (max-width: 750px) {
+    .main-navigation {
+        padding: 0 20px;
+    }
+
+    .billing-workspace {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Billing Product Cards */
+
+.billing-product-card {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding: 16px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.billing-product-card:last-child {
+    border-bottom: none;
+}
+
+.billing-product-card h3 {
+    margin: 0 0 6px;
+    font-family: var(--body-font);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.billing-product-card p {
+    margin: 0 0 5px;
+    font-size: 13px;
+}
+
+.billing-product-card small {
+    color: var(--secondary);
+    font-size: 11px;
+}
+
+.add-to-cart-btn {
+    padding: 8px 16px;
+    border: 1px solid var(--text);
+    background: var(--text);
+    color: white;
+    font-family: var(--body-font);
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 0.2s ease;
+}
+
+.add-to-cart-btn:hover {
+    background: #444;
+}
+
+.add-to-cart-btn:focus-visible {
+    outline: 2px solid #263b32;
+    outline-offset: 3px;
+}
+
+/* Cart Quantity Controls */
+
+.cart-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.cart-item h4 {
+    margin: 0 0 8px;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.cart-item p {
+    margin: 0;
+    color: var(--secondary);
+    font-size: 12px;
+}
+
+.cart-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.cart-controls button {
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--border);
+    background: white;
+    color: var(--text);
+    font-size: 16px;
+    cursor: pointer;
+}
+
+.cart-controls button:hover {
+    background: var(--surface);
+}
+
+.cart-controls span {
+    min-width: 18px;
+    text-align: center;
+    font-size: 13px;
+}
+
+/* Billing - Empty States */
+
+.cart-controls button:focus-visible {
+    outline: 2px solid #263b32;
+    outline-offset: 3px;
+}
+
+#billing-cart-items>p {
+    margin: 8px 0;
+    color: var(--secondary);
+    font-size: 13px;
+}
+
+/* Billing Product ID */
+
+.billing-product-card .product-id {
+    font-size: 11px;
+    color: var(--secondary);
+    margin: 4px 0;
+    letter-spacing: 0.3px;
+}
