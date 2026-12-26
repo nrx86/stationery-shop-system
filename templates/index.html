@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>Stationery Shop | Inventory</title>
+    <title>Stationery Shop | Management System</title>
 
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
@@ -18,109 +18,196 @@
             <span>Stationery Shop</span>
         </div>
 
-        <span class="system-label">INVENTORY MANAGEMENT</span>
+        <span class="system-label">SHOP MANAGEMENT SYSTEM</span>
     </header>
+
+    <nav class="main-navigation" aria-label="Main navigation">
+
+        <button type="button" id="inventory-tab-btn" class="nav-tab active" role="tab" aria-selected="true"
+            aria-controls="inventory-tab-panel">
+            Inventory
+        </button>
+
+        <button type="button" id="billing-tab-btn" class="nav-tab" role="tab" aria-selected="false"
+            aria-controls="billing-tab-panel">
+            Billing
+        </button>
+
+    </nav>
 
     <main class="container">
 
-        <section class="page-heading">
-            <div>
-                <p class="eyebrow">SHOP MANAGEMENT</p>
-                <h1>Product Inventory</h1>
-                <p class="subtitle">
-                    Manage and monitor your stationery products.
-                </p>
-            </div>
+        <!-- INVENTORY WORKSPACE -->
 
-            <div class="date-label">PRODUCT CATALOGUE</div>
+        <section id="inventory-tab-panel" class="tab-panel" role="tabpanel" aria-labelledby="inventory-tab-btn">
+
+            <section class="page-heading">
+                <div>
+                    <p class="eyebrow">SHOP MANAGEMENT</p>
+                    <h1>Product Inventory</h1>
+                    <p class="subtitle">
+                        Manage and monitor your stationery products.
+                    </p>
+                </div>
+
+                <div class="date-label">PRODUCT CATALOGUE</div>
+            </section>
+
+            <section class="inventory-section">
+
+                <div class="section-heading">
+                    <div>
+                        <h2>Available Products</h2>
+                        <p>Current product records and stock levels.</p>
+                    </div>
+
+                    <div class="inventory-actions">
+                        <span id="product-count">Loading products...</span>
+
+                        <button id="add-product-btn" class="primary-btn">
+                            + Add Product
+                        </button>
+                    </div>
+                </div>
+
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>PRODUCT ID</th>
+                                <th>PRODUCT NAME</th>
+                                <th>UNIT PRICE</th>
+                                <th>AVAILABLE STOCK</th>
+                                <th>STATUS</th>
+                                <th>ACTIONS</th>
+                            </tr>
+                        </thead>
+
+                        <tbody id="product-list">
+                            <tr>
+                                <td colspan="6">Loading inventory...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+            </section>
+
+            <section id="product-form-section" class="product-form-section" hidden>
+
+                <div class="section-heading">
+                    <div>
+                        <h2 id="form-title">Add New Product</h2>
+                        <p>Enter the product details below.</p>
+                    </div>
+                </div>
+
+                <p id="form-message" role="status" aria-live="polite"></p>
+
+                <form id="product-form">
+
+                    <div class="form-group">
+                        <label for="product-id">Product ID</label>
+                        <input type="text" id="product-id" name="id" placeholder="Example: P006" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="product-name">Product Name</label>
+                        <input type="text" id="product-name" name="name" placeholder="Enter product name" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="product-price">Unit Price (₹)</label>
+                        <input type="number" id="product-price" name="price" min="0" step="0.01"
+                            placeholder="Enter price" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="product-quantity">Available Quantity</label>
+                        <input type="number" id="product-quantity" name="quantity" min="0" step="1"
+                            placeholder="Enter quantity" required>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" id="save-product-btn" class="primary-btn">
+                            Save Product
+                        </button>
+
+                        <button type="button" id="cancel-form-btn" class="secondary-btn">
+                            Cancel
+                        </button>
+                    </div>
+
+                </form>
+
+            </section>
+
         </section>
 
-        <section class="inventory-section">
+        <!-- BILLING WORKSPACE -->
 
-            <div class="section-heading">
+        <section id="billing-tab-panel" class="tab-panel" role="tabpanel" aria-labelledby="billing-tab-btn" hidden>
+
+            <section class="page-heading">
                 <div>
-                    <h2>Available Products</h2>
-                    <p>Current product records and stock levels.</p>
+                    <p class="eyebrow">SALES MANAGEMENT</p>
+                    <h1>Create New Bill</h1>
+                    <p class="subtitle">
+                        Select products and prepare a customer order.
+                    </p>
                 </div>
 
-                <div class="inventory-actions">
-                    <span id="product-count">Loading products...</span>
+                <div class="date-label">BILLING DESK</div>
+            </section>
 
-                    <button id="add-product-btn" class="primary-btn">
-                        + Add Product
-                    </button>
-                </div>
-            </div>
+            <section class="billing-workspace">
 
-            <div class="table-wrapper">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>PRODUCT ID</th>
-                            <th>PRODUCT NAME</th>
-                            <th>UNIT PRICE</th>
-                            <th>AVAILABLE STOCK</th>
-                            <th>STATUS</th>
-                            <th>ACTIONS</th>
-                        </tr>
-                    </thead>
+                <div class="billing-products">
+                    <div class="section-heading">
+                        <div>
+                            <h2>Select Products</h2>
+                            <p>Find products from the available inventory.</p>
+                        </div>
+                    </div>
 
-                    <tbody id="product-list">
-                        <tr>
-                            <td colspan="6">Loading inventory...</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
+                    <div class="billing-search">
+                        <label for="billing-search-input">
+                            Search products
+                        </label>
 
-        </section>
+                        <input type="search" id="billing-search-input" placeholder="Search by product name or ID">
+                    </div>
 
-        <section id="product-form-section" class="product-form-section" hidden>
-
-            <div class="section-heading">
-                <div>
-                    <h2 id="form-title">Add New Product</h2>
-                    <p>Enter the product details below.</p>
-                </div>
-            </div>
-
-            <p id="form-message" role="status" aria-live="polite"></p>
-
-            <form id="product-form">
-
-                <div class="form-group">
-                    <label for="product-id">Product ID</label>
-                    <input type="text" id="product-id" name="id" placeholder="Example: P006" required>
+                    <div id="billing-product-list">
+                        <p>Products will appear here.</p>
+                    </div>
                 </div>
 
-                <div class="form-group">
-                    <label for="product-name">Product Name</label>
-                    <input type="text" id="product-name" name="name" placeholder="Enter product name" required>
+                <div class="billing-cart">
+
+                    <div class="section-heading">
+                        <div>
+                            <h2>Current Order</h2>
+                            <p>Review the products selected for this bill.</p>
+                        </div>
+                    </div>
+
+                    <div id="billing-cart-items">
+                        <p>No products added yet.</p>
+                    </div>
+
+                    <div class="bill-summary">
+                        <h3>Bill Summary</h3>
+
+                        <p>
+                            Final calculations will be available
+                            in the next billing stage.
+                        </p>
+                    </div>
+
                 </div>
 
-                <div class="form-group">
-                    <label for="product-price">Unit Price (₹)</label>
-                    <input type="number" id="product-price" name="price" min="0" step="0.01" placeholder="Enter price"
-                        required>
-                </div>
-
-                <div class="form-group">
-                    <label for="product-quantity">Available Quantity</label>
-                    <input type="number" id="product-quantity" name="quantity" min="0" step="1"
-                        placeholder="Enter quantity" required>
-                </div>
-
-                <div class="form-actions">
-                    <button type="submit" id="save-product-btn" class="primary-btn">
-                        Save Product
-                    </button>
-
-                    <button type="button" id="cancel-form-btn" class="secondary-btn">
-                        Cancel
-                    </button>
-                </div>
-
-            </form>
+            </section>
 
         </section>
 
