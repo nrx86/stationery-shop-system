@@ -565,9 +565,14 @@ function formatCurrency(amount) {
 async function renderBillSummary() {
     const requestId = ++billingCalculationRequest;
 
-    billSubtotal.textContent = formatCurrency(0);
+    const cartSubtotal = cart.reduce(
+        (total, item) => total + item.price * item.quantity,
+        0
+    );
+
+    billSubtotal.textContent = formatCurrency(cartSubtotal);
     billDiscount.textContent = formatCurrency(0);
-    billTotal.textContent = formatCurrency(0);
+    billTotal.textContent = formatCurrency(cartSubtotal);
     billingMessage.textContent = "";
 
     // Reset discount when the cart becomes empty.
