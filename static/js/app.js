@@ -39,6 +39,12 @@ const billingSearchInput = document.getElementById("billing-search-input");
 const billingProductList = document.getElementById("billing-product-list");
 const billingCartItems = document.getElementById("billing-cart-items");
 
+const billSubtotal = document.getElementById("bill-subtotal");
+const discountTypeInput = document.getElementById("discount-type");
+const discountValueInput = document.getElementById("discount-value");
+const billDiscount = document.getElementById("bill-discount");
+const billTotal = document.getElementById("bill-total");
+const billingMessage = document.getElementById("billing-message");
 
 // ==========================================
 // 2. APPLICATION STATE
@@ -544,10 +550,105 @@ function addToCart(product) {
 
 
 // ==========================================
+// BILLING — CALCULATE AND DISPLAY SUMMARY
+// ==========================================
+
+let billingCalculationRequest = 0;
+
+function formatCurrency(amount) {
+    return new Intl.NumberFormat("en-IN", {
+        style: "currency",
+        currency: "INR"
+    }).format(amount);
+}
+
+async function renderBillSummary() {
+    const requestId = ++billingCalculationRequest;
+
+    billSubtotal.textContent = formatCurrency(0);
+    billDiscount.textContent = formatCurrency(0);
+    billTotal.textContent = formatCurrency(0);
+    billingMessage.textContent = "";
+
+    // Reset discount when the cart becomes empty.
+    if (cart.length === 0) {
+        discountValueInput.value = "0";
+        return;
+    }
+
+    const rawDiscountValue = discountValueInput.value.trim();
+
+    if (rawDiscountValue === "") {
+        billingMessage.textContent = "Please enter a discount value.";
+        return;
+    }
+
+    const discountValue = Number(rawDiscountValue);
+
+    if (!Number.isFinite(discountValue) || discountValue < 0) {
+        billingMessage.textContent = "Enter a valid non-negative discount.";
+        return;
+    }
+
+    if (
+        discountTypeInput.value === "percentage" &&
+        discountValue > 100
+    ) {
+        billingMessage.textContent =
+            "Percentage discount cannot exceed 100%.";
+        return;
+    }
+
+    try {
+        const response = await fetch("/api/billing/calculate", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                items: cart.map(item => ({
+                    id: item.id,
+                    quantity: item.quantity
+                })),
+                discount: {
+                    type: discountTypeInput.value,
+                    value: discountValue
+                }
+            })
+        });
+
+        const result = await response.json();
+
+        // Ignore an older response if a newer calculation was requested.
+        if (requestId !== billingCalculationRequest) {
+            return;
+        }
+
+        if (!response.ok) {
+            throw new Error(result.error || "Unable to calculate bill.");
+        }
+
+        billSubtotal.textContent = formatCurrency(result.subtotal);
+        billDiscount.textContent = formatCurrency(result.discount_amount);
+        billTotal.textContent = formatCurrency(result.total);
+
+    } catch (error) {
+        if (requestId === billingCalculationRequest) {
+            billingMessage.textContent = error.message;
+        }
+
+        console.error("Billing calculation error:", error);
+    }
+}
+
+
+// ==========================================
 // 14. BILLING — DISPLAY CART
 // ==========================================
 
 function renderCart() {
+    renderBillSummary();
+
     billingCartItems.innerHTML = "";
 
     if (cart.length === 0) {
@@ -643,5 +744,7 @@ function updateCartQuantity(productId, change) {
 // ==========================================
 // 16. INITIAL APPLICATION LOAD
 // ==========================================
+discountTypeInput.addEventListener("change", renderBillSummary);
+discountValueInput.addEventListener("input", renderBillSummary);
 
 loadProducts();

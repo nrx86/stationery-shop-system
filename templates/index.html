@@ -199,10 +199,42 @@
                     <div class="bill-summary">
                         <h3>Bill Summary</h3>
 
-                        <p>
-                            Final calculations will be available
-                            in the next billing stage.
-                        </p>
+                        <div class="summary-row">
+                            <span>Subtotal</span>
+                            <strong id="bill-subtotal">₹0.00</strong>
+                        </div>
+
+                        <div class="discount-section">
+                            <label for="discount-type">Discount Type</label>
+
+                            <select id="discount-type" name="discount_type">
+                                <option value="percentage">Percentage (%)</option>
+                                <option value="fixed">Fixed Amount (₹)</option>
+                            </select>
+
+                            <label for="discount-value">Discount Value</label>
+
+                            <input type="number"
+                            id="discount-value"
+                            name="discount_value"
+                            min="0"
+                            step="0.01"
+                            value="0"
+                            placeholder="Enter discount"
+                     >
+                        </div>
+
+                        <div class="summary-row">
+                            <span>Discount</span>
+                            <strong id="bill-discount">₹0.00</strong>
+                        </div>
+
+                        <div class="summary-row total-row">
+                            <span>Final Payable</span>
+                            <strong id="bill-total">₹0.00</strong>
+                        </div>
+
+                        <p id="billing-message" role="status" aria-live="polite"></p>
                     </div>
 
                 </div>

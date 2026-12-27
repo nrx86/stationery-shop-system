@@ -251,3 +251,173 @@ def test_product_file_write_error(client, tmp_path, monkeypatch):
     assert response.get_json() == {
         "error": "Unable to access product data"
     }
+
+
+# ==========================================
+# BILLING API TESTS
+# ==========================================
+
+def test_percentage_discount_calculation(client, tmp_path, monkeypatch):
+    create_test_products(tmp_path, monkeypatch)
+
+    response = client.post(
+        "/api/billing/calculate",
+        json={
+            "items": [{"id": "P001", "quantity": 2}],
+            "discount": {"type": "percentage", "value": 10}
+        }
+    )
+
+    assert response.status_code == 200
+    assert response.get_json() == {
+        "subtotal": "100.00",
+        "discount_type": "percentage",
+        "discount_value": "10",
+        "discount_amount": "10.00",
+        "total": "90.00"
+    }
+
+
+def test_fixed_discount_calculation(client, tmp_path, monkeypatch):
+    create_test_products(tmp_path, monkeypatch)
+
+    response = client.post(
+        "/api/billing/calculate",
+        json={
+            "items": [{"id": "P001", "quantity": 2}],
+            "discount": {"type": "fixed", "value": 25}
+        }
+    )
+
+    result = response.get_json()
+
+    assert response.status_code == 200
+    assert result["subtotal"] == "100.00"
+    assert result["discount_amount"] == "25.00"
+    assert result["total"] == "75.00"
+
+
+def test_zero_discount_calculation(client, tmp_path, monkeypatch):
+    create_test_products(tmp_path, monkeypatch)
+
+    response = client.post(
+        "/api/billing/calculate",
+        json={
+            "items": [{"id": "P001", "quantity": 2}],
+            "discount": {"type": "fixed", "value": 0}
+        }
+    )
+
+    result = response.get_json()
+
+    assert response.status_code == 200
+    assert result["discount_amount"] == "0.00"
+    assert result["total"] == "100.00"
+
+
+def test_discount_cannot_exceed_subtotal(client, tmp_path, monkeypatch):
+    create_test_products(tmp_path, monkeypatch)
+
+    response = client.post(
+        "/api/billing/calculate",
+        json={
+            "items": [{"id": "P001", "quantity": 1}],
+            "discount": {"type": "fixed", "value": 60}
+        }
+    )
+
+    assert response.status_code == 400
+
+
+def test_percentage_discount_cannot_exceed_100(client, tmp_path, monkeypatch):
+    create_test_products(tmp_path, monkeypatch)
+
+    response = client.post(
+        "/api/billing/calculate",
+        json={
+            "items": [{"id": "P001", "quantity": 1}],
+            "discount": {"type": "percentage", "value": 101}
+        }
+    )
+
+    assert response.status_code == 400
+
+
+def test_invalid_product_id_in_bill(client, tmp_path, monkeypatch):
+    create_test_products(tmp_path, monkeypatch)
+
+    response = client.post(
+        "/api/billing/calculate",
+        json={
+            "items": [{"id": "P999", "quantity": 1}],
+            "discount": {"type": "fixed", "value": 0}
+        }
+    )
+
+    assert response.status_code == 400
+
+
+def test_invalid_quantity_in_bill(client, tmp_path, monkeypatch):
+    create_test_products(tmp_path, monkeypatch)
+
+    response = client.post(
+        "/api/billing/calculate",
+        json={
+            "items": [{"id": "P001", "quantity": 0}],
+            "discount": {"type": "fixed", "value": 0}
+        }
+    )
+
+    assert response.status_code == 400
+
+
+def test_empty_cart_rejected(client, tmp_path, monkeypatch):
+    create_test_products(tmp_path, monkeypatch)
+
+    response = client.post(
+        "/api/billing/calculate",
+        json={
+            "items": [],
+            "discount": {"type": "fixed", "value": 0}
+        }
+    )
+
+    assert response.status_code == 400
+
+def test_negative_discount_rejected(client, tmp_path, monkeypatch):
+    create_test_products(tmp_path, monkeypatch)
+
+    response = client.post(
+        "/api/billing/calculate",
+        json={
+            "items": [{"id": "P001", "quantity": 1}],
+            "discount": {"type": "fixed", "value": -10}
+        }
+    )
+
+    assert response.status_code == 400
+
+
+def test_invalid_product_price_in_bill(client, tmp_path, monkeypatch):
+    products_file = create_test_products(tmp_path, monkeypatch)
+
+    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products[0]["price"] = "invalid"
+
+    products_file.write_text(
+        json.dumps(products),
+        encoding="utf-8"
+    )
+
+    response = client.post(
+        "/api/billing/calculate",
+        json={
+            "items": [{"id": "P001", "quantity": 1}],
+            "discount": {"type": "fixed", "value": 0}
+        }
+    )
+
+    assert response.status_code == 500
+    assert response.get_json() == {
+        "error": "Invalid product price"
+    }

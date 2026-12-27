@@ -491,6 +491,7 @@ footer {
     margin: 0 24px 24px;
     padding: 18px;
     background: var(--surface);
+    border: 1px solid var(--border);
 }
 
 .bill-summary h3 {
@@ -630,4 +631,104 @@ footer {
     color: var(--secondary);
     margin: 4px 0;
     letter-spacing: 0.3px;
+}
+
+/* ==========================================
+   BILLING — SUMMARY AND DISCOUNT CONTROLS
+========================================== */
+
+.bill-summary h3 {
+    margin-bottom: 20px;
+    font-size: 19px;
+}
+
+.summary-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+}
+
+.summary-row strong {
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.discount-section {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+    padding: 16px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.discount-section label {
+    margin-top: 5px;
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.discount-section select,
+.discount-section input {
+    width: 100%;
+    min-height: 40px;
+    padding: 9px 11px;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    background: #ffffff;
+    color: var(--text);
+    font-family: var(--body-font);
+    font-size: 14px;
+}
+
+.discount-section select option {
+    font-family: Arial, sans-serif;
+    font-size: 14px;
+    padding: 10px;
+}
+
+.discount-section select:focus-visible,
+.discount-section input:focus-visible {
+    outline: 2px solid #263b32;
+    outline-offset: 2px;
+    border-color: #263b32;
+}
+
+.total-row {
+    margin-top: 4px;
+    padding: 16px 0 4px;
+    border-bottom: none;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.total-row strong {
+    font-size: 19px;
+    font-weight: 700;
+}
+
+#billing-message {
+    margin: 12px 0 0;
+    color: #b42318;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+#billing-message:empty {
+    display: none;
+}
+
+@media (max-width: 750px) {
+    .bill-summary {
+        margin: 0 16px 16px;
+    }
+
+    .summary-row {
+        align-items: flex-start;
+    }
 }
