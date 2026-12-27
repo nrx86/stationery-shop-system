@@ -1,4 +1,3 @@
-
 // ==========================================
 // STATIONERY SHOP BILLING & INVENTORY SYSTEM
 // ==========================================
@@ -45,6 +44,8 @@ const discountValueInput = document.getElementById("discount-value");
 const billDiscount = document.getElementById("bill-discount");
 const billTotal = document.getElementById("bill-total");
 const billingMessage = document.getElementById("billing-message");
+const finalizeBillBtn = document.getElementById("finalize-bill-btn");
+
 
 // ==========================================
 // 2. APPLICATION STATE
@@ -289,7 +290,6 @@ productForm.addEventListener("submit", async event => {
 
         closeProductForm();
 
-        // Invalidate billing cache after product changes.
         billingProductsLoaded = false;
 
         if (!billingTabPanel.hidden) {
@@ -305,7 +305,6 @@ productForm.addEventListener("submit", async event => {
         saveProductBtn.textContent = "Save Product";
     }
 });
-
 
 // ==========================================
 // 7. INVENTORY — DELETE PRODUCT
@@ -506,6 +505,9 @@ function renderBillingProducts() {
         addButton.className = "add-to-cart-btn";
         addButton.textContent = "Add";
 
+        // Disable Add when product is out of stock.
+        addButton.disabled = product.quantity <= 0;
+
         addButton.addEventListener("click", () => {
             addToCart(product);
         });
@@ -533,6 +535,17 @@ function addToCart(product) {
         item => item.id === product.id
     );
 
+    const currentQuantity = existingItem
+        ? existingItem.quantity
+        : 0;
+
+    if (currentQuantity >= product.quantity) {
+        billingMessage.textContent =
+            `Only ${product.quantity} units of ${product.name} are available.`;
+
+        return;
+    }
+
     if (existingItem) {
         existingItem.quantity += 1;
 
@@ -545,12 +558,13 @@ function addToCart(product) {
         });
     }
 
+    billingMessage.textContent = "";
     renderCart();
 }
 
 
 // ==========================================
-// BILLING — CALCULATE AND DISPLAY SUMMARY
+// 14. BILLING — CALCULATE AND DISPLAY SUMMARY
 // ==========================================
 
 let billingCalculationRequest = 0;
@@ -565,9 +579,14 @@ function formatCurrency(amount) {
 async function renderBillSummary() {
     const requestId = ++billingCalculationRequest;
 
-    billSubtotal.textContent = formatCurrency(0);
+    const cartSubtotal = cart.reduce(
+        (total, item) => total + item.price * item.quantity,
+        0
+    );
+
+    billSubtotal.textContent = formatCurrency(cartSubtotal);
     billDiscount.textContent = formatCurrency(0);
-    billTotal.textContent = formatCurrency(0);
+    billTotal.textContent = formatCurrency(cartSubtotal);
     billingMessage.textContent = "";
 
     // Reset discount when the cart becomes empty.
@@ -586,7 +605,8 @@ async function renderBillSummary() {
     const discountValue = Number(rawDiscountValue);
 
     if (!Number.isFinite(discountValue) || discountValue < 0) {
-        billingMessage.textContent = "Enter a valid non-negative discount.";
+        billingMessage.textContent =
+            "Enter a valid non-negative discount.";
         return;
     }
 
@@ -643,13 +663,14 @@ async function renderBillSummary() {
 
 
 // ==========================================
-// 14. BILLING — DISPLAY CART
+// 15. BILLING — DISPLAY CART
 // ==========================================
 
 function renderCart() {
     renderBillSummary();
 
     billingCartItems.innerHTML = "";
+    finalizeBillBtn.disabled = cart.length === 0;
 
     if (cart.length === 0) {
         billingCartItems.textContent = "No products added yet.";
@@ -717,7 +738,7 @@ function renderCart() {
 
 
 // ==========================================
-// 15. BILLING — UPDATE CART QUANTITY
+// 16. BILLING — UPDATE CART QUANTITY
 // ==========================================
 
 function updateCartQuantity(productId, change) {
@@ -729,21 +750,112 @@ function updateCartQuantity(productId, change) {
         return;
     }
 
-    item.quantity += change;
+    const inventoryProduct = billingProducts.find(
+        product => product.id === productId
+    );
 
-    if (item.quantity <= 0) {
+    if (!inventoryProduct) {
+        return;
+    }
+
+    const newQuantity = item.quantity + change;
+
+    if (newQuantity > inventoryProduct.quantity) {
+        billingMessage.textContent =
+            `Only ${inventoryProduct.quantity} units of ${item.name} are available.`;
+
+        return;
+    }
+
+    if (newQuantity <= 0) {
         cart = cart.filter(
             product => product.id !== productId
         );
+    } else {
+        item.quantity = newQuantity;
     }
 
+    billingMessage.textContent = "";
     renderCart();
 }
 
 
 // ==========================================
-// 16. INITIAL APPLICATION LOAD
+// 17. BILLING — FINALIZE BILL / CHECKOUT
 // ==========================================
+
+async function finalizeBill() {
+    if (cart.length === 0) {
+        return;
+    }
+
+    finalizeBillBtn.disabled = true;
+    finalizeBillBtn.textContent = "Processing...";
+
+    const payload = {
+        items: cart.map(item => ({
+            id: item.id,
+            quantity: item.quantity
+        })),
+        discount: {
+            type: discountTypeInput.value,
+            value: Number(discountValueInput.value)
+        }
+    };
+
+    try {
+        const response = await fetch("/api/billing/checkout", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify(payload)
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+            throw new Error(
+                result.error || "Unable to finalize bill."
+            );
+        }
+
+        // Checkout succeeded. Clear the cart.
+        cart = [];
+        discountValueInput.value = "0";
+
+       // Refresh both Inventory and Billing after successful checkout.
+        const inventoryRefreshed = await loadProducts();
+
+        await loadBillingProducts(true);
+
+        renderCart();
+
+        billingMessage.textContent = inventoryRefreshed
+            ? `Bill finalized successfully! Total: ${formatCurrency(result.total)}`
+            : `Bill finalized successfully! Total: ${formatCurrency(result.total)}. Please reload Inventory to see updated stock.`;
+        // Display success message after refresh.
+        billingMessage.textContent =
+            `Bill finalized successfully! Total: ${formatCurrency(result.total)}`;
+
+    } catch (error) {
+        billingMessage.textContent = error.message;
+
+        console.error("Checkout error:", error);
+
+    } finally {
+        finalizeBillBtn.textContent = "Finalize Bill";
+        finalizeBillBtn.disabled = cart.length === 0;
+    }
+}
+
+finalizeBillBtn.addEventListener("click", finalizeBill);
+
+
+// ==========================================
+// 18. INITIAL APPLICATION LOAD
+// ==========================================
+
 discountTypeInput.addEventListener("change", renderBillSummary);
 discountValueInput.addEventListener("input", renderBillSummary);
 
