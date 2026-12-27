@@ -1,6 +1,6 @@
-
 import json
 import math
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
@@ -82,6 +82,138 @@ def get_products():
         return jsonify({"error": "Product data file not found"}), 404
 
     except (json.JSONDecodeError, ValueError):
+        return jsonify({"error": "Invalid product data"}), 500
+
+    except OSError:
+        return jsonify({"error": "Unable to access product data"}), 500
+
+
+@app.route("/api/billing/calculate", methods=["POST"])
+def calculate_bill():
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid billing data"}), 400
+
+    items = data.get("items")
+    discount = data.get("discount", {"type": "percentage", "value": 0})
+
+    if not isinstance(items, list) or not items:
+        return jsonify({"error": "At least one cart item is required"}), 400
+
+    if not isinstance(discount, dict):
+        return jsonify({"error": "Invalid discount data"}), 400
+
+    discount_type = discount.get("type")
+    discount_value = discount.get("value")
+
+    if discount_type not in ("percentage", "fixed"):
+        return jsonify({"error": "Discount type must be percentage or fixed"}), 400
+
+    if isinstance(discount_value, bool) or not isinstance(
+        discount_value, (int, float)
+    ):
+        return jsonify({"error": "Discount value must be a valid number"}), 400
+
+    try:
+        discount_value = Decimal(str(discount_value))
+
+        if not discount_value.is_finite() or discount_value < 0:
+            raise InvalidOperation
+
+        if discount_type == "percentage" and discount_value > 100:
+            return jsonify({
+                "error": "Percentage discount cannot exceed 100"
+            }), 400
+
+        products = read_products()
+        product_lookup = {
+            product["id"]: product for product in products
+        }
+
+        subtotal = Decimal("0.00")
+        seen_ids = set()
+
+        for item in items:
+            if not isinstance(item, dict):
+                return jsonify({"error": "Invalid cart item"}), 400
+
+            product_id = item.get("id")
+            quantity = item.get("quantity")
+
+            if not isinstance(product_id, str) or not product_id.strip():
+                return jsonify({"error": "Invalid product ID"}), 400
+
+            if isinstance(quantity, bool) or not isinstance(quantity, int):
+                return jsonify({
+                    "error": "Quantity must be a whole number"
+                }), 400
+
+            if quantity <= 0:
+                return jsonify({
+                    "error": "Quantity must be greater than zero"
+                }), 400
+
+            if product_id in seen_ids:
+                return jsonify({
+                    "error": "Duplicate product IDs are not allowed"
+                }), 400
+
+            seen_ids.add(product_id)
+
+            product = product_lookup.get(product_id)
+
+            if product is None:
+                return jsonify({"error": "Product not found"}), 400
+
+            try:
+                price = Decimal(str(product["price"]))
+
+            except (InvalidOperation, ValueError, TypeError):
+                return jsonify({"error": "Invalid product price"}), 500
+
+            if not price.is_finite() or price < 0:
+                return jsonify({"error": "Invalid product price"}), 500
+
+            subtotal += price * quantity
+
+        subtotal = subtotal.quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
+        if discount_type == "percentage":
+            discount_amount = subtotal * discount_value / Decimal("100")
+        else:
+            discount_amount = discount_value
+
+        discount_amount = discount_amount.quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
+        if discount_amount > subtotal:
+            return jsonify({
+                "error": "Discount cannot exceed the subtotal"
+            }), 400
+
+        total = (subtotal - discount_amount).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
+        return jsonify({
+            "subtotal": str(subtotal),
+            "discount_type": discount_type,
+            "discount_value": str(discount_value),
+            "discount_amount": str(discount_amount),
+            "total": str(total)
+        }), 200
+
+    except InvalidOperation:
+        return jsonify({"error": "Invalid billing values"}), 400
+
+    except FileNotFoundError:
+        return jsonify({"error": "Product data file not found"}), 404
+
+    except (json.JSONDecodeError, KeyError, ValueError):
         return jsonify({"error": "Invalid product data"}), 500
 
     except OSError:
