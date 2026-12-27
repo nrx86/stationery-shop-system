@@ -421,3 +421,134 @@ def test_invalid_product_price_in_bill(client, tmp_path, monkeypatch):
     assert response.get_json() == {
         "error": "Invalid product price"
     }
+
+def test_checkout_rejects_insufficient_stock(client, tmp_path, monkeypatch):
+    products_file = create_test_products(tmp_path, monkeypatch)
+
+    response = client.post(
+        "/api/billing/checkout",
+        json={
+            "items": [{"id": "P001", "quantity": 101}],
+            "discount": {"type": "fixed", "value": 0}
+        }
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "Insufficient stock for Notebook"
+
+    products = json.loads(products_file.read_text(encoding="utf-8"))
+    assert products[0]["quantity"] == 100
+
+
+def test_checkout_successfully_deducts_stock(client, tmp_path, monkeypatch):
+    products_file = create_test_products(tmp_path, monkeypatch)
+
+    response = client.post(
+        "/api/billing/checkout",
+        json={
+            "items": [{"id": "P001", "quantity": 3}],
+            "discount": {"type": "percentage", "value": 10}
+        }
+    )
+
+    assert response.status_code == 200
+
+    result = response.get_json()
+
+    assert result["message"] == "Bill finalized successfully"
+    assert result["subtotal"] == "150.00"
+    assert result["discount_amount"] == "15.00"
+    assert result["total"] == "135.00"
+
+    products = json.loads(products_file.read_text(encoding="utf-8"))
+    assert products[0]["quantity"] == 97
+
+
+def test_checkout_does_not_deduct_stock_when_save_fails(
+    client, tmp_path, monkeypatch
+):
+    products_file = create_test_products(tmp_path, monkeypatch)
+
+    def fail_save(products):
+        raise OSError("Simulated write failure")
+
+    monkeypatch.setattr("app.save_products", fail_save)
+
+    response = client.post(
+        "/api/billing/checkout",
+        json={
+            "items": [{"id": "P001", "quantity": 3}],
+            "discount": {"type": "fixed", "value": 0}
+        }
+    )
+
+    assert response.status_code == 500
+    assert response.get_json() == {
+        "error": "Unable to access product data"
+    }
+
+    products = json.loads(
+        products_file.read_text(encoding="utf-8")
+    )
+
+    assert products[0]["quantity"] == 100
+
+
+def test_checkout_does_not_partially_deduct_stock(
+    client, tmp_path, monkeypatch
+):
+    products_file = create_test_products(tmp_path, monkeypatch)
+
+    products = json.loads(
+        products_file.read_text(encoding="utf-8")
+    )
+
+    products.append({
+        "id": "P002",
+        "name": "Blue Pen",
+        "price": 10.00,
+        "quantity": 2
+    })
+
+    products_file.write_text(
+        json.dumps(products),
+        encoding="utf-8"
+    )
+
+    response = client.post(
+        "/api/billing/checkout",
+        json={
+            "items": [
+                {"id": "P001", "quantity": 3},
+                {"id": "P002", "quantity": 5}
+            ],
+            "discount": {"type": "fixed", "value": 0}
+        }
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "Insufficient stock for Blue Pen"
+
+    updated_products = json.loads(
+        products_file.read_text(encoding="utf-8")
+    )
+
+    assert updated_products[0]["quantity"] == 100
+    assert updated_products[1]["quantity"] == 2
+
+
+@pytest.mark.parametrize("quantity", [0, -1, 1.5, True])
+def test_checkout_rejects_invalid_quantities(
+    client, tmp_path, monkeypatch, quantity
+):
+    create_test_products(tmp_path, monkeypatch)
+
+    response = client.post(
+        "/api/billing/checkout",
+        json={
+            "items": [{"id": "P001", "quantity": quantity}],
+            "discount": {"type": "fixed", "value": 0}
+        }
+    )
+
+    assert response.status_code == 400
