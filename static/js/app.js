@@ -66,6 +66,7 @@ salesNextButton?.addEventListener("click", () => {
 // Billing
 const billingSearchInput = document.getElementById("billing-search-input");
 const billingProductList = document.getElementById("billing-product-list");
+const billingResultsCount = document.getElementById("billing-results-count");
 const billingCartItems = document.getElementById("billing-cart-items");
 
 const billSubtotal = document.getElementById("bill-subtotal");
@@ -787,85 +788,69 @@ function renderBillingProducts() {
     billingProductList.replaceChildren();
 
     const filteredProducts = billingProducts.filter(product => {
-
         const name = String(product.name).toLowerCase();
-
         const id = String(product.id).toLowerCase();
 
-        return (
-            name.includes(searchTerm) ||
-            id.includes(searchTerm)
-        );
-
+        return name.includes(searchTerm) || id.includes(searchTerm);
     });
 
+    billingResultsCount.textContent =
+        `${filteredProducts.length} matching product${filteredProducts.length === 1 ? "" : "s"}`;
+
     if (filteredProducts.length === 0) {
-
-        billingProductList.textContent =
-            "No matching products found.";
-
+        billingProductList.textContent = "No matching products found.";
         return;
     }
 
     filteredProducts.forEach(product => {
-
         const productCard = document.createElement("div");
-
         productCard.className = "billing-product-card";
+        productCard.setAttribute("role", "listitem");
 
         const details = document.createElement("div");
-
         const name = document.createElement("h3");
-
         name.textContent = product.name;
 
         const id = document.createElement("p");
-
         id.className = "product-id";
-
         id.textContent = `Product ID: ${product.id}`;
 
         const price = document.createElement("p");
-
+        price.className = "product-price";
         price.textContent = formatCurrency(product.price);
 
+        const available = Number(product.quantity);
         const stock = document.createElement("small");
+        stock.className = "product-stock";
 
-        stock.textContent = `Available: ${product.quantity}`;
+        if (available <= 0) {
+            stock.classList.add("product-stock--out");
+            stock.textContent = "Out of stock";
+        } else if (available <= 10) {
+            stock.classList.add("product-stock--low");
+            stock.textContent = `Low stock · ${available} available`;
+        } else {
+            stock.textContent = `${available} available`;
+        }
 
-        details.append(
-            name,
-            id,
-            price,
-            stock
-        );
+        details.append(name, id, price, stock);
 
-        // Add to cart button.
         const addButton = document.createElement("button");
-
         addButton.type = "button";
-
         addButton.className = "add-to-cart-btn";
-
-        addButton.textContent = "Add";
-
-        addButton.disabled = Number(product.quantity) <= 0;
-
-        addButton.addEventListener("click", () => {
-
-            addToCart(product);
-
-        });
-
-        productCard.append(
-            details,
-            addButton
+        addButton.textContent = available <= 0 ? "Unavailable" : "Add";
+        addButton.disabled = available <= 0;
+        addButton.setAttribute(
+            "aria-label",
+            available <= 0
+                ? `${product.name} is out of stock`
+                : `Add ${product.name} to current order`
         );
+        addButton.addEventListener("click", () => addToCart(product));
 
+        productCard.append(details, addButton);
         billingProductList.appendChild(productCard);
-
     });
-
 }
 
 
@@ -1107,6 +1092,7 @@ function renderCart() {
         const cartItem = document.createElement("div");
 
         cartItem.className = "cart-item";
+        cartItem.setAttribute("role", "listitem");
 
         const details = document.createElement("div");
 
@@ -1151,7 +1137,9 @@ function renderCart() {
         // Current quantity.
         const quantity = document.createElement("span");
 
+        quantity.className = "cart-quantity";
         quantity.textContent = item.quantity;
+        quantity.setAttribute("aria-label", "Quantity for " + item.name);
 
         // Increase quantity.
         const increaseBtn = document.createElement("button");
