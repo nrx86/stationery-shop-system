@@ -1155,3 +1155,12 @@ def test_receipt_script_builds_safe_semantic_item_table(client):
     assert 'itemName.textContent = item.product_name' in javascript
     assert 'lineTotal.textContent = formatCurrency(item.line_total)' in javascript
     assert '.receipt-items-table' in javascript
+
+
+def test_sales_history_table_is_keyboard_scrollable_and_labelled(client):
+    response = client.get("/")
+    html = response.get_data(as_text=True)
+
+    assert 'aria-label="Sales history table"' in html
+    assert 'aria-label="Sales history"' in html
+    assert 'id="sales-scroll-hint"' in html
