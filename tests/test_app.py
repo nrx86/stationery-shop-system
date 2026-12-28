@@ -852,3 +852,64 @@ def test_login_assets_are_external_and_local():
 def test_login_assets_are_served(client):
     assert client.get("/static/css/login.css").status_code == 200
     assert client.get("/static/js/login.js").status_code == 200
+
+
+def test_sales_history_paginates_and_reports_metadata(client, tmp_path, monkeypatch):
+    create_test_products(tmp_path, monkeypatch)
+    sales = [
+        {
+            "bill_id": f"BILL-{index:03d}",
+            "timestamp": f"2026-01-{(index % 28) + 1:02d}T10:00:00+05:30",
+            "payment_method": "Cash",
+            "items": [],
+            "total": "10.00"
+        }
+        for index in range(1, 56)
+    ]
+    (tmp_path / "sales.json").write_text(json.dumps(sales), encoding="utf-8")
+
+    response = client.get("/api/sales?page=2&page_size=20")
+
+    assert response.status_code == 200
+    assert len(response.get_json()) == 20
+    assert response.headers["X-Total-Count"] == "55"
+    assert response.headers["X-Page"] == "2"
+    assert response.headers["X-Page-Size"] == "20"
+    assert response.headers["X-Total-Pages"] == "3"
+
+
+def test_sales_history_caps_page_size_at_100(client, tmp_path, monkeypatch):
+    create_test_products(tmp_path, monkeypatch)
+    (tmp_path / "sales.json").write_text(
+        json.dumps([
+            {
+                "bill_id": f"BILL-{index:03d}",
+                "timestamp": "2026-01-01T10:00:00+05:30",
+                "payment_method": "Cash",
+                "items": [],
+                "total": "10.00"
+            }
+            for index in range(105)
+        ]),
+        encoding="utf-8"
+    )
+
+    response = client.get("/api/sales?page_size=500")
+
+    assert response.status_code == 200
+    assert len(response.get_json()) == 100
+    assert response.headers["X-Page-Size"] == "100"
+
+
+def test_sales_history_rejects_invalid_pagination(client):
+    response = client.get("/api/sales?page=zero&page_size=10")
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "Page and page_size must be whole numbers"
+
+
+def test_sales_history_rejects_non_positive_page(client):
+    response = client.get("/api/sales?page=0&page_size=10")
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "Page and page_size must be positive"
