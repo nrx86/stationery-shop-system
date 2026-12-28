@@ -76,3 +76,7 @@ body{padding-left:0;padding-top:0}body::before{inset:0}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 @media print{body{padding:0!important;background:#fff!important}body::before,.topbar,.main-navigation,footer{display:none!important}.container{min-height:0;margin:0;padding:0}}
+
+/* Navigation labels only — hide decorative glyphs on desktop and mobile. */
+.nav-tab::before{display:none!important;content:none!important}
+.nav-tab{gap:0!important}
