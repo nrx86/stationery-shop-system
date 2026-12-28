@@ -51,15 +51,30 @@ CREATE TABLE IF NOT EXISTS sale_items (
     line_total NUMERIC(12, 2) NOT NULL CHECK (line_total >= 0)
 );
 
-CREATE TABLE IF NOT EXISTS login_attempts (
-    key_digest TEXT PRIMARY KEY,
-    attempts INTEGER NOT NULL CHECK (attempts > 0),
-    window_started_at TIMESTAMPTZ NOT NULL
-);
-
 CREATE INDEX IF NOT EXISTS sale_items_bill_id_idx ON sale_items (bill_id);
 CREATE INDEX IF NOT EXISTS sales_timestamp_idx ON sales (sale_timestamp DESC);
 """
+
+
+
+MIGRATIONS = (
+    (
+        1,
+        "Initial products and sales schema",
+        SCHEMA_SQL,
+    ),
+    (
+        2,
+        "Persistent admin login throttling",
+        """CREATE TABLE IF NOT EXISTS login_attempts (
+    key_digest TEXT PRIMARY KEY,
+    attempts INTEGER NOT NULL CHECK (attempts > 0),
+    window_started_at TIMESTAMPTZ NOT NULL
+);""",
+    ),
+)
+
+MIGRATION_LOCK_ID = 731948205
 
 
 class PostgresStore:
@@ -96,17 +111,57 @@ class PostgresStore:
             raise DatabaseError("Unable to connect to the database") from error
 
     def _connection(self):
+        """Open a request connection without running schema DDL."""
+        return self._connect()
+
+    def migrate(self):
+        """Apply pending, versioned schema migrations explicitly.
+
+        Safe to run more than once. A PostgreSQL advisory transaction lock
+        serializes concurrent migration commands across deployment instances.
+        """
         connection = self._connect()
 
         try:
             with connection.cursor() as cursor:
-                cursor.execute(SCHEMA_SQL)
+                cursor.execute(
+                    "SELECT pg_advisory_xact_lock(%s)",
+                    (MIGRATION_LOCK_ID,)
+                )
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS schema_migrations (
+                        version INTEGER PRIMARY KEY,
+                        description TEXT NOT NULL,
+                        applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """
+                )
+                cursor.execute("SELECT version FROM schema_migrations")
+                applied_versions = {row["version"] for row in cursor.fetchall()}
+
+                newly_applied = []
+                for version, description, migration_sql in MIGRATIONS:
+                    if version in applied_versions:
+                        continue
+
+                    cursor.execute(migration_sql)
+                    cursor.execute(
+                        """
+                        INSERT INTO schema_migrations (version, description)
+                        VALUES (%s, %s)
+                        """,
+                        (version, description)
+                    )
+                    newly_applied.append(version)
+
             connection.commit()
-            return connection
+            return newly_applied
         except Exception as error:
             connection.rollback()
+            raise DatabaseError("Unable to apply database migrations") from error
+        finally:
             connection.close()
-            raise DatabaseError("Unable to initialize database schema") from error
 
     def get_login_throttle(self, key_digest):
         connection = self._connection()
@@ -640,3 +695,16 @@ class PostgresStore:
             raise DatabaseError("Unable to complete checkout") from error
         finally:
             connection.close()
+
+
+if __name__ == "__main__":
+    import sys
+
+    if len(sys.argv) != 2 or sys.argv[1] != "migrate":
+        raise SystemExit("Usage: python database.py migrate")
+
+    applied = PostgresStore().migrate()
+    if applied:
+        print("Applied database migration(s): " + ", ".join(map(str, applied)))
+    else:
+        print("Database schema is already up to date.")
