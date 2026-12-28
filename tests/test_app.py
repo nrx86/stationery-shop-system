@@ -838,8 +838,9 @@ def test_login_uses_restrictive_content_security_policy(client):
     assert "'unsafe-inline'" not in policy
 
 
-def test_login_assets_are_external_and_local(client):
-    response = client.get("/login")
+def test_login_assets_are_external_and_local():
+    with app.test_client() as unauthenticated_client:
+        response = unauthenticated_client.get("/login")
     html = response.get_data(as_text=True)
 
     assert "/static/css/login.css" in html
