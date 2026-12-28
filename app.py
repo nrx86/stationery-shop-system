@@ -431,11 +431,33 @@ def get_products():
 @login_required
 def get_sales():
     try:
-        if database_enabled():
-            return jsonify(DATABASE_STORE.list_sales()), 200
+        try:
+            page = int(request.args.get("page", "1"))
+            page_size = int(request.args.get("page_size", "50"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "Page and page_size must be whole numbers"}), 400
 
-        sales = read_sales()
-        return jsonify(list(reversed(sales))), 200
+        if page < 1 or page_size < 1:
+            return jsonify({"error": "Page and page_size must be positive"}), 400
+
+        page_size = min(page_size, 100)
+
+        if database_enabled():
+            result = DATABASE_STORE.list_sales(page=page, page_size=page_size)
+            sales = result["sales"]
+            total = result["total"]
+        else:
+            all_sales = list(reversed(read_sales()))
+            total = len(all_sales)
+            start = (page - 1) * page_size
+            sales = all_sales[start:start + page_size]
+
+        response = jsonify(sales)
+        response.headers["X-Total-Count"] = str(total)
+        response.headers["X-Page"] = str(page)
+        response.headers["X-Page-Size"] = str(page_size)
+        response.headers["X-Total-Pages"] = str((total + page_size - 1) // page_size)
+        return response, 200
 
     except FileNotFoundError:
         return jsonify({
