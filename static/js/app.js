@@ -1,14 +1,13 @@
+
 // ==========================================
 // STATIONERY SHOP BILLING & INVENTORY SYSTEM
 // ==========================================
-
 
 // ==========================================
 // 1. DOM ELEMENTS
 // ==========================================
 
 // Inventory
-
 const productList = document.getElementById("product-list");
 const productCount = document.getElementById("product-count");
 
@@ -26,14 +25,14 @@ const cancelFormBtn = document.getElementById("cancel-form-btn");
 const formMessage = document.getElementById("form-message");
 const saveProductBtn = document.getElementById("save-product-btn");
 
-// Billing
-
+// Navigation
 const inventoryTabBtn = document.getElementById("inventory-tab-btn");
 const billingTabBtn = document.getElementById("billing-tab-btn");
 
 const inventoryTabPanel = document.getElementById("inventory-tab-panel");
 const billingTabPanel = document.getElementById("billing-tab-panel");
 
+// Billing
 const billingSearchInput = document.getElementById("billing-search-input");
 const billingProductList = document.getElementById("billing-product-list");
 const billingCartItems = document.getElementById("billing-cart-items");
@@ -43,8 +42,15 @@ const discountTypeInput = document.getElementById("discount-type");
 const discountValueInput = document.getElementById("discount-value");
 const billDiscount = document.getElementById("bill-discount");
 const billTotal = document.getElementById("bill-total");
+
 const billingMessage = document.getElementById("billing-message");
 const finalizeBillBtn = document.getElementById("finalize-bill-btn");
+
+// Payment and receipt
+const paymentMethodInput = document.getElementById("payment-method");
+const receiptSection = document.getElementById("receipt-section");
+const receiptContent = document.getElementById("receipt-content");
+const printReceiptBtn = document.getElementById("print-receipt-btn");
 
 
 // ==========================================
@@ -52,9 +58,16 @@ const finalizeBillBtn = document.getElementById("finalize-bill-btn");
 // ==========================================
 
 let editingProductId = null;
+
 let cart = [];
+
 let billingProducts = [];
+
 let billingProductsLoaded = false;
+
+let billingCalculationRequest = 0;
+
+let checkoutInProgress = false;
 
 
 // ==========================================
@@ -67,9 +80,35 @@ function sortProducts(products) {
     );
 }
 
+
+function formatCurrency(amount) {
+    return new Intl.NumberFormat("en-IN", {
+        style: "currency",
+        currency: "INR"
+    }).format(Number(amount) || 0);
+}
+
+
 function showFormMessage(message, type) {
     formMessage.textContent = message;
     formMessage.className = `form-message ${type}`;
+}
+
+
+function hideReceipt() {
+    receiptSection.hidden = true;
+    receiptContent.replaceChildren();
+}
+
+
+function escapeHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g, character => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#039;"
+    })[character]);
 }
 
 
@@ -78,7 +117,9 @@ function showFormMessage(message, type) {
 // ==========================================
 
 async function loadProducts() {
+
     try {
+
         const response = await fetch("/api/products");
 
         if (!response.ok) {
@@ -93,10 +134,26 @@ async function loadProducts() {
 
         const sortedProducts = sortProducts(products);
 
-        productList.innerHTML = "";
+        productList.replaceChildren();
+
         productCount.textContent = `${sortedProducts.length} products`;
 
+        if (sortedProducts.length === 0) {
+
+            const row = document.createElement("tr");
+            const cell = document.createElement("td");
+
+            cell.colSpan = 6;
+            cell.textContent = "No products available.";
+
+            row.appendChild(cell);
+            productList.appendChild(row);
+
+            return true;
+        }
+
         sortedProducts.forEach(product => {
+
             const row = document.createElement("tr");
 
             const idCell = document.createElement("td");
@@ -106,22 +163,24 @@ async function loadProducts() {
             nameCell.textContent = product.name;
 
             const priceCell = document.createElement("td");
-            priceCell.textContent = new Intl.NumberFormat("en-IN", {
-                style: "currency",
-                currency: "INR"
-            }).format(product.price);
+            priceCell.textContent = formatCurrency(product.price);
 
             const quantityCell = document.createElement("td");
             quantityCell.textContent = product.quantity;
 
             const statusCell = document.createElement("td");
+
             statusCell.textContent =
-                product.quantity > 0 ? "In Stock" : "Out of Stock";
+                Number(product.quantity) > 0
+                    ? "In Stock"
+                    : "Out of Stock";
 
             const actionsCell = document.createElement("td");
             actionsCell.classList.add("actions-cell");
 
+            // Edit button
             const editBtn = document.createElement("button");
+
             editBtn.type = "button";
             editBtn.textContent = "Edit";
             editBtn.classList.add("edit-btn");
@@ -130,7 +189,9 @@ async function loadProducts() {
                 openEditForm(product);
             });
 
+            // Delete button
             const deleteBtn = document.createElement("button");
+
             deleteBtn.type = "button";
             deleteBtn.textContent = "Delete";
             deleteBtn.classList.add("delete-btn");
@@ -151,19 +212,24 @@ async function loadProducts() {
             );
 
             productList.appendChild(row);
+
         });
 
         return true;
 
     } catch (error) {
+
         productCount.textContent = "Unable to load products";
-        productList.innerHTML = "";
+
+        productList.replaceChildren();
 
         const row = document.createElement("tr");
         const cell = document.createElement("td");
 
         cell.colSpan = 6;
-        cell.textContent = "Could not load inventory. Please try again.";
+
+        cell.textContent =
+            "Could not load inventory. Please try again.";
 
         row.appendChild(cell);
         productList.appendChild(row);
@@ -180,9 +246,11 @@ async function loadProducts() {
 // ==========================================
 
 function openAddForm() {
+
     editingProductId = null;
 
     productForm.reset();
+
     productIdInput.readOnly = false;
 
     formTitle.textContent = "Add New Product";
@@ -198,7 +266,9 @@ function openAddForm() {
     });
 }
 
+
 function openEditForm(product) {
+
     editingProductId = product.id;
 
     productIdInput.value = product.id;
@@ -221,10 +291,13 @@ function openEditForm(product) {
     });
 }
 
+
 function closeProductForm() {
+
     productForm.reset();
 
     editingProductId = null;
+
     productIdInput.readOnly = false;
 
     formMessage.textContent = "";
@@ -239,6 +312,7 @@ function closeProductForm() {
 // ==========================================
 
 productForm.addEventListener("submit", async event => {
+
     event.preventDefault();
 
     if (!productForm.reportValidity()) {
@@ -246,10 +320,15 @@ productForm.addEventListener("submit", async event => {
     }
 
     const product = {
+
         id: productIdInput.value.trim(),
+
         name: productNameInput.value.trim(),
+
         price: Number(productPriceInput.value),
+
         quantity: Number(productQuantityInput.value)
+
     };
 
     const isEditing = editingProductId !== null;
@@ -264,27 +343,37 @@ productForm.addEventListener("submit", async event => {
     saveProductBtn.textContent = "Saving...";
 
     try {
+
         const response = await fetch(url, {
+
             method,
+
             headers: {
                 "Content-Type": "application/json"
             },
+
             body: JSON.stringify(product)
+
         });
 
         const result = await response.json();
 
         if (!response.ok) {
-            throw new Error(result.error || "Unable to save product.");
+
+            throw new Error(
+                result.error || "Unable to save product."
+            );
         }
 
         const refreshed = await loadProducts();
 
         if (!refreshed) {
+
             showFormMessage(
                 "Product saved, but inventory could not refresh. Please reload.",
                 "error"
             );
+
             return;
         }
 
@@ -297,20 +386,28 @@ productForm.addEventListener("submit", async event => {
         }
 
     } catch (error) {
+
         showFormMessage(error.message, "error");
+
         console.error("Product save error:", error);
 
     } finally {
+
         saveProductBtn.disabled = false;
+
         saveProductBtn.textContent = "Save Product";
+
     }
+
 });
+
 
 // ==========================================
 // 7. INVENTORY — DELETE PRODUCT
 // ==========================================
 
 async function deleteProduct(product) {
+
     const confirmed = confirm(
         `Are you sure you want to delete "${product.name}"?`
     );
@@ -320,6 +417,7 @@ async function deleteProduct(product) {
     }
 
     try {
+
         const response = await fetch(
             `/api/products/${encodeURIComponent(product.id)}`,
             {
@@ -330,23 +428,29 @@ async function deleteProduct(product) {
         const result = await response.json();
 
         if (!response.ok) {
-            throw new Error(result.error || "Unable to delete product.");
+
+            throw new Error(
+                result.error || "Unable to delete product."
+            );
         }
 
-        // Remove the deleted product from the cart.
+        // Remove deleted product from cart.
         cart = cart.filter(item => item.id !== product.id);
+
+        hideReceipt();
 
         renderCart();
 
         const refreshed = await loadProducts();
 
         if (!refreshed) {
+
             alert(
                 "Product deleted, but inventory could not refresh. Please reload."
             );
         }
 
-        // Refresh billing product data.
+        // Refresh billing inventory.
         billingProductsLoaded = false;
 
         if (!billingTabPanel.hidden) {
@@ -354,8 +458,11 @@ async function deleteProduct(product) {
         }
 
     } catch (error) {
+
         alert(error.message);
+
         console.error("Product deletion error:", error);
+
     }
 }
 
@@ -365,6 +472,7 @@ async function deleteProduct(product) {
 // ==========================================
 
 addProductBtn.addEventListener("click", openAddForm);
+
 cancelFormBtn.addEventListener("click", closeProductForm);
 
 
@@ -373,25 +481,37 @@ cancelFormBtn.addEventListener("click", closeProductForm);
 // ==========================================
 
 function switchTab(activeTab) {
+
     const showInventory = activeTab === "inventory";
 
     inventoryTabPanel.hidden = !showInventory;
+
     billingTabPanel.hidden = showInventory;
 
     inventoryTabBtn.classList.toggle("active", showInventory);
+
     billingTabBtn.classList.toggle("active", !showInventory);
 
-    inventoryTabBtn.setAttribute("aria-selected", showInventory);
-    billingTabBtn.setAttribute("aria-selected", !showInventory);
+    inventoryTabBtn.setAttribute(
+        "aria-selected",
+        String(showInventory)
+    );
+
+    billingTabBtn.setAttribute(
+        "aria-selected",
+        String(!showInventory)
+    );
 
     if (!showInventory) {
         loadBillingProducts();
     }
 }
 
+
 inventoryTabBtn.addEventListener("click", () => {
     switchTab("inventory");
 });
+
 
 billingTabBtn.addEventListener("click", () => {
     switchTab("billing");
@@ -403,11 +523,13 @@ billingTabBtn.addEventListener("click", () => {
 // ==========================================
 
 async function loadBillingProducts(forceRefresh = false) {
+
     if (billingProductsLoaded && !forceRefresh) {
         return;
     }
 
     try {
+
         const response = await fetch("/api/products");
 
         if (!response.ok) {
@@ -422,14 +544,18 @@ async function loadBillingProducts(forceRefresh = false) {
 
         billingProducts = sortProducts(products);
 
-        // Synchronise existing cart entries with current inventory.
+        // Synchronise cart with latest inventory.
         const latestProducts = new Map(
-            billingProducts.map(product => [product.id, product])
+            billingProducts.map(product => [
+                product.id,
+                product
+            ])
         );
 
         cart = cart
             .filter(item => latestProducts.has(item.id))
             .map(item => {
+
                 const latestProduct = latestProducts.get(item.id);
 
                 return {
@@ -437,19 +563,27 @@ async function loadBillingProducts(forceRefresh = false) {
                     name: latestProduct.name,
                     price: Number(latestProduct.price)
                 };
+
             });
 
         billingProductsLoaded = true;
 
         renderBillingProducts();
+
         renderCart();
 
     } catch (error) {
+
         billingProductsLoaded = false;
 
-        billingProductList.textContent = "Unable to load products.";
+        billingProductList.textContent =
+            "Unable to load products.";
 
-        console.error("Billing product loading error:", error);
+        console.error(
+            "Billing product loading error:",
+            error
+        );
+
     }
 }
 
@@ -459,63 +593,93 @@ async function loadBillingProducts(forceRefresh = false) {
 // ==========================================
 
 function renderBillingProducts() {
-    const searchTerm = billingSearchInput.value.trim().toLowerCase();
 
-    billingProductList.innerHTML = "";
+    const searchTerm = billingSearchInput.value
+        .trim()
+        .toLowerCase();
+
+    billingProductList.replaceChildren();
 
     const filteredProducts = billingProducts.filter(product => {
+
         const name = String(product.name).toLowerCase();
+
         const id = String(product.id).toLowerCase();
 
         return (
             name.includes(searchTerm) ||
             id.includes(searchTerm)
         );
+
     });
 
     if (filteredProducts.length === 0) {
-        billingProductList.textContent = "No matching products found.";
+
+        billingProductList.textContent =
+            "No matching products found.";
+
         return;
     }
 
     filteredProducts.forEach(product => {
+
         const productCard = document.createElement("div");
+
         productCard.className = "billing-product-card";
 
         const details = document.createElement("div");
 
         const name = document.createElement("h3");
+
         name.textContent = product.name;
 
         const id = document.createElement("p");
+
         id.className = "product-id";
+
         id.textContent = `Product ID: ${product.id}`;
 
         const price = document.createElement("p");
-        price.textContent =
-            `₹${Number(product.price).toFixed(2)}`;
+
+        price.textContent = formatCurrency(product.price);
 
         const stock = document.createElement("small");
+
         stock.textContent = `Available: ${product.quantity}`;
 
-        details.append(name, id, price, stock);
+        details.append(
+            name,
+            id,
+            price,
+            stock
+        );
 
+        // Add to cart button.
         const addButton = document.createElement("button");
+
         addButton.type = "button";
+
         addButton.className = "add-to-cart-btn";
+
         addButton.textContent = "Add";
 
-        // Disable Add when product is out of stock.
-        addButton.disabled = product.quantity <= 0;
+        addButton.disabled = Number(product.quantity) <= 0;
 
         addButton.addEventListener("click", () => {
+
             addToCart(product);
+
         });
 
-        productCard.append(details, addButton);
+        productCard.append(
+            details,
+            addButton
+        );
 
         billingProductList.appendChild(productCard);
+
     });
+
 }
 
 
@@ -523,7 +687,10 @@ function renderBillingProducts() {
 // 12. BILLING — SEARCH EVENT
 // ==========================================
 
-billingSearchInput.addEventListener("input", renderBillingProducts);
+billingSearchInput.addEventListener(
+    "input",
+    renderBillingProducts
+);
 
 
 // ==========================================
@@ -531,6 +698,7 @@ billingSearchInput.addEventListener("input", renderBillingProducts);
 // ==========================================
 
 function addToCart(product) {
+
     const existingItem = cart.find(
         item => item.id === product.id
     );
@@ -539,7 +707,9 @@ function addToCart(product) {
         ? existingItem.quantity
         : 0;
 
-    if (currentQuantity >= product.quantity) {
+    // Check available stock.
+    if (currentQuantity >= Number(product.quantity)) {
+
         billingMessage.textContent =
             `Only ${product.quantity} units of ${product.name} are available.`;
 
@@ -547,66 +717,92 @@ function addToCart(product) {
     }
 
     if (existingItem) {
+
         existingItem.quantity += 1;
 
     } else {
+
         cart.push({
+
             id: product.id,
+
             name: product.name,
+
             price: Number(product.price),
+
             quantity: 1
+
         });
+
     }
 
+    hideReceipt();
+
     billingMessage.textContent = "";
+
     renderCart();
+
 }
 
 
 // ==========================================
-// 14. BILLING — CALCULATE AND DISPLAY SUMMARY
+// 14. BILLING — CALCULATE BILL SUMMARY
 // ==========================================
-
-let billingCalculationRequest = 0;
-
-function formatCurrency(amount) {
-    return new Intl.NumberFormat("en-IN", {
-        style: "currency",
-        currency: "INR"
-    }).format(amount);
-}
 
 async function renderBillSummary() {
+
     const requestId = ++billingCalculationRequest;
 
+    // Calculate local subtotal first.
     const cartSubtotal = cart.reduce(
-        (total, item) => total + item.price * item.quantity,
+
+        (total, item) =>
+            total + item.price * item.quantity,
+
         0
+
     );
 
-    billSubtotal.textContent = formatCurrency(cartSubtotal);
-    billDiscount.textContent = formatCurrency(0);
-    billTotal.textContent = formatCurrency(cartSubtotal);
+    billSubtotal.textContent =
+        formatCurrency(cartSubtotal);
+
+    billDiscount.textContent =
+        formatCurrency(0);
+
+    billTotal.textContent =
+        formatCurrency(cartSubtotal);
+
     billingMessage.textContent = "";
 
-    // Reset discount when the cart becomes empty.
+    // Reset discount when cart is empty.
     if (cart.length === 0) {
+
         discountValueInput.value = "0";
+
         return;
     }
 
-    const rawDiscountValue = discountValueInput.value.trim();
+    const rawDiscountValue =
+        discountValueInput.value.trim();
 
     if (rawDiscountValue === "") {
-        billingMessage.textContent = "Please enter a discount value.";
+
+        billingMessage.textContent =
+            "Please enter a discount value.";
+
         return;
     }
 
     const discountValue = Number(rawDiscountValue);
 
-    if (!Number.isFinite(discountValue) || discountValue < 0) {
+    if (
+        !Number.isFinite(discountValue) ||
+        discountValue < 0
+    ) {
+
         billingMessage.textContent =
             "Enter a valid non-negative discount.";
+
         return;
     }
 
@@ -614,51 +810,87 @@ async function renderBillSummary() {
         discountTypeInput.value === "percentage" &&
         discountValue > 100
     ) {
+
         billingMessage.textContent =
             "Percentage discount cannot exceed 100%.";
+
         return;
     }
 
     try {
-        const response = await fetch("/api/billing/calculate", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-                items: cart.map(item => ({
-                    id: item.id,
-                    quantity: item.quantity
-                })),
-                discount: {
-                    type: discountTypeInput.value,
-                    value: discountValue
-                }
-            })
-        });
+
+        const response = await fetch(
+            "/api/billing/calculate",
+            {
+
+                method: "POST",
+
+                headers: {
+                    "Content-Type": "application/json"
+                },
+
+                body: JSON.stringify({
+
+                    items: cart.map(item => ({
+
+                        id: item.id,
+
+                        quantity: item.quantity
+
+                    })),
+
+                    discount: {
+
+                        type: discountTypeInput.value,
+
+                        value: discountValue
+
+                    }
+
+                })
+
+            }
+        );
 
         const result = await response.json();
 
-        // Ignore an older response if a newer calculation was requested.
+        // Ignore older calculation responses.
         if (requestId !== billingCalculationRequest) {
             return;
         }
 
         if (!response.ok) {
-            throw new Error(result.error || "Unable to calculate bill.");
+
+            throw new Error(
+                result.error || "Unable to calculate bill."
+            );
+
         }
 
-        billSubtotal.textContent = formatCurrency(result.subtotal);
-        billDiscount.textContent = formatCurrency(result.discount_amount);
-        billTotal.textContent = formatCurrency(result.total);
+        billSubtotal.textContent =
+            formatCurrency(result.subtotal);
+
+        billDiscount.textContent =
+            formatCurrency(result.discount_amount);
+
+        billTotal.textContent =
+            formatCurrency(result.total);
 
     } catch (error) {
+
         if (requestId === billingCalculationRequest) {
+
             billingMessage.textContent = error.message;
+
         }
 
-        console.error("Billing calculation error:", error);
+        console.error(
+            "Billing calculation error:",
+            error
+        );
+
     }
+
 }
 
 
@@ -667,36 +899,53 @@ async function renderBillSummary() {
 // ==========================================
 
 function renderCart() {
+
     renderBillSummary();
 
-    billingCartItems.innerHTML = "";
-    finalizeBillBtn.disabled = cart.length === 0;
+    billingCartItems.replaceChildren();
+
+    finalizeBillBtn.disabled =
+        cart.length === 0 || checkoutInProgress;
 
     if (cart.length === 0) {
-        billingCartItems.textContent = "No products added yet.";
+
+        billingCartItems.textContent =
+            "No products added yet.";
+
         return;
     }
 
     cart.forEach(item => {
+
         const cartItem = document.createElement("div");
+
         cartItem.className = "cart-item";
 
         const details = document.createElement("div");
 
         const name = document.createElement("h4");
+
         name.textContent = item.name;
 
         const price = document.createElement("p");
-        price.textContent =
-            `₹${item.price.toFixed(2)} × ${item.quantity}`;
 
-        details.append(name, price);
+        price.textContent =
+            `${formatCurrency(item.price)} × ${item.quantity}`;
+
+        details.append(
+            name,
+            price
+        );
 
         const controls = document.createElement("div");
+
         controls.className = "cart-controls";
 
+        // Decrease quantity.
         const decreaseBtn = document.createElement("button");
+
         decreaseBtn.type = "button";
+
         decreaseBtn.textContent = "−";
 
         decreaseBtn.setAttribute(
@@ -704,15 +953,24 @@ function renderCart() {
             `Decrease ${item.name} quantity`
         );
 
+        decreaseBtn.disabled = checkoutInProgress;
+
         decreaseBtn.addEventListener("click", () => {
+
             updateCartQuantity(item.id, -1);
+
         });
 
+        // Current quantity.
         const quantity = document.createElement("span");
+
         quantity.textContent = item.quantity;
 
+        // Increase quantity.
         const increaseBtn = document.createElement("button");
+
         increaseBtn.type = "button";
+
         increaseBtn.textContent = "+";
 
         increaseBtn.setAttribute(
@@ -720,8 +978,12 @@ function renderCart() {
             `Increase ${item.name} quantity`
         );
 
+        increaseBtn.disabled = checkoutInProgress;
+
         increaseBtn.addEventListener("click", () => {
+
             updateCartQuantity(item.id, 1);
+
         });
 
         controls.append(
@@ -730,10 +992,15 @@ function renderCart() {
             increaseBtn
         );
 
-        cartItem.append(details, controls);
+        cartItem.append(
+            details,
+            controls
+        );
 
         billingCartItems.appendChild(cartItem);
+
     });
+
 }
 
 
@@ -742,6 +1009,7 @@ function renderCart() {
 // ==========================================
 
 function updateCartQuantity(productId, change) {
+
     const item = cart.find(
         product => product.id === productId
     );
@@ -760,7 +1028,9 @@ function updateCartQuantity(productId, change) {
 
     const newQuantity = item.quantity + change;
 
-    if (newQuantity > inventoryProduct.quantity) {
+    // Prevent quantity exceeding stock.
+    if (newQuantity > Number(inventoryProduct.quantity)) {
+
         billingMessage.textContent =
             `Only ${inventoryProduct.quantity} units of ${item.name} are available.`;
 
@@ -768,95 +1038,481 @@ function updateCartQuantity(productId, change) {
     }
 
     if (newQuantity <= 0) {
+
         cart = cart.filter(
             product => product.id !== productId
         );
+
     } else {
+
         item.quantity = newQuantity;
+
     }
 
+    hideReceipt();
+
     billingMessage.textContent = "";
+
     renderCart();
+
 }
 
 
 // ==========================================
-// 17. BILLING — FINALIZE BILL / CHECKOUT
+// 17. BILLING — GENERATE RECEIPT
+// ==========================================
+
+function generateReceipt(bill) {
+
+    receiptContent.replaceChildren();
+
+    const heading = document.createElement("h2");
+    heading.textContent = "STATIONERY SHOP";
+
+    const subtitle = document.createElement("p");
+    subtitle.textContent = "SALES RECEIPT";
+
+    const divider = document.createElement("hr");
+
+    const billId = document.createElement("p");
+    billId.textContent = `Bill ID: ${bill.bill_id}`;
+
+    const timestamp = document.createElement("p");
+
+    const billDate = new Date(bill.timestamp);
+
+    timestamp.textContent = `Date: ${
+        Number.isNaN(billDate.getTime())
+            ? bill.timestamp
+            : billDate.toLocaleString()
+    }`;
+
+    const payment = document.createElement("p");
+    payment.textContent = `Payment Method: ${bill.payment_method}`;
+
+    const itemsHeading = document.createElement("h3");
+    itemsHeading.textContent = "Purchased Items";
+
+    const itemsContainer = document.createElement("div");
+
+    bill.items.forEach(item => {
+
+        const itemRow = document.createElement("p");
+
+        itemRow.textContent =
+            `${item.product_name} — ${item.quantity} × ${formatCurrency(item.unit_price)} = ${formatCurrency(item.line_total)}`;
+
+        itemsContainer.appendChild(itemRow);
+
+    });
+
+    const summaryDivider = document.createElement("hr");
+
+    const subtotal = document.createElement("p");
+    subtotal.textContent =
+        `Subtotal: ${formatCurrency(bill.subtotal)}`;
+
+    const discount = document.createElement("p");
+    discount.textContent =
+        `Discount: ${formatCurrency(bill.discount_amount)}`;
+
+    const total = document.createElement("h3");
+    total.textContent =
+        `TOTAL: ${formatCurrency(bill.total)}`;
+
+    const footerDivider = document.createElement("hr");
+
+    const thankYou = document.createElement("p");
+    thankYou.textContent = "Thank you for shopping with us!";
+
+    receiptContent.append(
+        heading,
+        subtitle,
+        divider,
+        billId,
+        timestamp,
+        payment,
+        itemsHeading,
+        itemsContainer,
+        summaryDivider,
+        subtotal,
+        discount,
+        total,
+        footerDivider,
+        thankYou
+    );
+
+    receiptSection.hidden = false;
+
+    receiptSection.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest"
+    });
+
+}
+
+
+// ==========================================
+// 18. BILLING — FINALIZE CHECKOUT
 // ==========================================
 
 async function finalizeBill() {
-    if (cart.length === 0) {
+
+    if (checkoutInProgress || cart.length === 0) {
         return;
     }
 
+    const paymentMethod = paymentMethodInput.value;
+
+    if (!["Cash", "UPI"].includes(paymentMethod)) {
+
+        billingMessage.textContent =
+            "Please select a valid payment method.";
+
+        return;
+    }
+
+const rawDiscountValue = discountValueInput.value.trim();
+
+if (rawDiscountValue === "") {
+
+    billingMessage.textContent =
+        "Please enter a discount value before finalizing the bill.";
+
+    discountValueInput.focus();
+
+    return;
+}
+
+const discountValue = Number(rawDiscountValue);
+
+if (
+    !Number.isFinite(discountValue) ||
+    discountValue < 0
+) {
+
+    billingMessage.textContent =
+        "Please enter a valid discount value.";
+
+    discountValueInput.focus();
+
+    return;
+}
+
+
+    if (
+        discountTypeInput.value === "percentage" &&
+        discountValue > 100
+    ) {
+
+        billingMessage.textContent =
+            "Percentage discount cannot exceed 100%.";
+
+        return;
+    }
+
+    checkoutInProgress = true;
+
     finalizeBillBtn.disabled = true;
+
     finalizeBillBtn.textContent = "Processing...";
 
-    const payload = {
-        items: cart.map(item => ({
-            id: item.id,
-            quantity: item.quantity
-        })),
-        discount: {
-            type: discountTypeInput.value,
-            value: Number(discountValueInput.value)
-        }
-    };
+    billingMessage.textContent = "";
 
     try {
-        const response = await fetch("/api/billing/checkout", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify(payload)
-        });
+
+        const response = await fetch(
+            "/api/billing/checkout",
+            {
+
+                method: "POST",
+
+                headers: {
+                    "Content-Type": "application/json"
+                },
+
+                body: JSON.stringify({
+
+                    items: cart.map(item => ({
+
+                        id: item.id,
+
+                        quantity: item.quantity
+
+                    })),
+
+                    discount: {
+
+                        type: discountTypeInput.value,
+
+                        value: discountValue
+
+                    },
+
+                    payment_method: paymentMethod
+
+                })
+
+            }
+        );
 
         const result = await response.json();
 
         if (!response.ok) {
+
             throw new Error(
-                result.error || "Unable to finalize bill."
+                result.error || "Checkout failed."
             );
+
         }
 
-        // Checkout succeeded. Clear the cart.
+        if (!result.bill || !result.bill.bill_id) {
+
+            throw new Error(
+                "Checkout response did not contain a valid bill."
+            );
+
+        }
+
+        // Checkout succeeded. Preserve the bill before refreshing.
+        const completedBill = result.bill;
+
         cart = [];
+
         discountValueInput.value = "0";
 
-       // Refresh both Inventory and Billing after successful checkout.
-        const inventoryRefreshed = await loadProducts();
+        billingMessage.textContent =
+            "Bill finalized successfully!";
 
-        await loadBillingProducts(true);
+        generateReceipt(completedBill);
+
+        // Refresh inventory and billing data.
+        billingProductsLoaded = false;
+
+        try {
+
+            await loadProducts();
+
+            await loadBillingProducts(true);
+
+        } catch (refreshError) {
+
+            console.error(
+                "Post-checkout refresh error:",
+                refreshError
+            );
+
+            billingMessage.textContent =
+                "Bill completed successfully, but inventory refresh failed. Please refresh the page.";
+
+        }
+
+    } catch (error) {
+
+        billingMessage.textContent = error.message;
+
+        console.error(
+            "Checkout error:",
+            error
+        );
+
+    } finally {
+
+        checkoutInProgress = false;
+
+        finalizeBillBtn.textContent = "Finalize Bill";
 
         renderCart();
 
-        billingMessage.textContent = inventoryRefreshed
-            ? `Bill finalized successfully! Total: ${formatCurrency(result.total)}`
-            : `Bill finalized successfully! Total: ${formatCurrency(result.total)}. Please reload Inventory to see updated stock.`;
-        // Display success message after refresh.
-        billingMessage.textContent =
-            `Bill finalized successfully! Total: ${formatCurrency(result.total)}`;
-
-    } catch (error) {
-        billingMessage.textContent = error.message;
-
-        console.error("Checkout error:", error);
-
-    } finally {
-        finalizeBillBtn.textContent = "Finalize Bill";
-        finalizeBillBtn.disabled = cart.length === 0;
     }
+
 }
 
-finalizeBillBtn.addEventListener("click", finalizeBill);
+
+// ==========================================
+// 19. BILLING — PRINT RECEIPT
+// ==========================================
+
+function printReceipt() {
+
+    if (receiptSection.hidden) {
+        return;
+    }
+
+    const printWindow = window.open(
+        "",
+        "_blank",
+        "width=500,height=700"
+    );
+
+    if (!printWindow) {
+
+        billingMessage.textContent =
+            "Printing popup was blocked. Please allow popups for this site.";
+
+        return;
+    }
+
+    const receiptHTML = receiptContent.innerHTML;
+
+    printWindow.document.open();
+
+    printWindow.document.write(`
+
+        <!DOCTYPE html>
+
+        <html lang="en">
+
+        <head>
+
+            <meta charset="UTF-8">
+
+            <meta name="viewport"
+                  content="width=device-width, initial-scale=1.0">
+
+            <title>Sales Receipt</title>
+
+            <style>
+
+                * {
+                    box-sizing: border-box;
+                }
+
+                body {
+                    font-family: Arial, sans-serif;
+                    color: #222;
+                    background: #fff;
+                    max-width: 420px;
+                    margin: 30px auto;
+                    padding: 20px;
+                }
+
+                h2, h3, p {
+                    margin: 10px 0;
+                }
+
+                h2, h3 {
+                    text-align: center;
+                }
+
+                h2 {
+                    font-size: 22px;
+                    letter-spacing: 1px;
+                }
+
+                p {
+                    font-size: 13px;
+                    line-height: 1.5;
+                }
+
+                hr {
+                    border: none;
+                    border-top: 1px dashed #777;
+                    margin: 15px 0;
+                }
+
+                @media print {
+
+                    body {
+                        margin: 0;
+                        padding: 10px;
+                    }
+
+                }
+
+            </style>
+
+        </head>
+
+        <body>
+
+            ${receiptHTML}
+
+            <script>
+
+                window.onload = function () {
+
+                    window.print();
+
+                };
+
+                window.onafterprint = function () {
+
+                    window.close();
+
+                };
+
+            <\/script>
+
+        </body>
+
+        </html>
+
+    `);
+
+    printWindow.document.close();
+
+}
 
 
 // ==========================================
-// 18. INITIAL APPLICATION LOAD
+// 20. BILLING — EVENT LISTENERS
 // ==========================================
 
-discountTypeInput.addEventListener("change", renderBillSummary);
-discountValueInput.addEventListener("input", renderBillSummary);
+finalizeBillBtn.addEventListener(
+    "click",
+    finalizeBill
+);
 
-loadProducts();
+
+discountTypeInput.addEventListener(
+    "change",
+    () => {
+
+        hideReceipt();
+
+        renderBillSummary();
+
+    }
+);
+
+
+discountValueInput.addEventListener(
+    "input",
+    () => {
+
+        hideReceipt();
+
+        renderBillSummary();
+
+    }
+);
+
+
+paymentMethodInput.addEventListener(
+    "change",
+    hideReceipt
+);
+
+
+printReceiptBtn.addEventListener(
+    "click",
+    printReceipt
+);
+
+
+// ==========================================
+// 21. APPLICATION — INITIALIZATION
+// ==========================================
+
+async function initializeApp() {
+
+    await loadProducts();
+
+    await loadBillingProducts();
+
+    renderCart();
+
+}
+
+initializeApp();

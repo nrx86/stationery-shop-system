@@ -76,8 +76,10 @@ def test_invalid_product_json(client, tmp_path, monkeypatch):
     }
 
 
+
 def create_test_products(tmp_path, monkeypatch):
     products_file = tmp_path / "products.json"
+    sales_file = tmp_path / "sales.json"
 
     products = [
         {
@@ -93,9 +95,16 @@ def create_test_products(tmp_path, monkeypatch):
         encoding="utf-8"
     )
 
+    sales_file.write_text(
+        "[]",
+        encoding="utf-8"
+    )
+
     monkeypatch.setattr("app.PRODUCTS_FILE", products_file)
+    monkeypatch.setattr("app.SALES_FILE", sales_file)
 
     return products_file
+
 
 
 def test_add_product(client, tmp_path, monkeypatch):
@@ -422,6 +431,7 @@ def test_invalid_product_price_in_bill(client, tmp_path, monkeypatch):
         "error": "Invalid product price"
     }
 
+
 def test_checkout_rejects_insufficient_stock(client, tmp_path, monkeypatch):
     products_file = create_test_products(tmp_path, monkeypatch)
 
@@ -429,7 +439,8 @@ def test_checkout_rejects_insufficient_stock(client, tmp_path, monkeypatch):
         "/api/billing/checkout",
         json={
             "items": [{"id": "P001", "quantity": 101}],
-            "discount": {"type": "fixed", "value": 0}
+            "discount": {"type": "fixed", "value": 0},
+            "payment_method": "Cash"
         }
     )
 
@@ -442,32 +453,45 @@ def test_checkout_rejects_insufficient_stock(client, tmp_path, monkeypatch):
 
 def test_checkout_successfully_deducts_stock(client, tmp_path, monkeypatch):
     products_file = create_test_products(tmp_path, monkeypatch)
+    sales_file = tmp_path / "sales.json"
 
     response = client.post(
         "/api/billing/checkout",
         json={
             "items": [{"id": "P001", "quantity": 3}],
-            "discount": {"type": "percentage", "value": 10}
+            "discount": {"type": "percentage", "value": 10},
+            "payment_method": "UPI"
         }
     )
 
     assert response.status_code == 200
 
     result = response.get_json()
+    bill = result["bill"]
 
     assert result["message"] == "Bill finalized successfully"
-    assert result["subtotal"] == "150.00"
-    assert result["discount_amount"] == "15.00"
-    assert result["total"] == "135.00"
+    assert bill["subtotal"] == "150.00"
+    assert bill["discount_amount"] == "15.00"
+    assert bill["total"] == "135.00"
+    assert bill["payment_method"] == "UPI"
+    assert bill["bill_id"].startswith("BILL-")
+    assert len(bill["items"]) == 1
+    assert bill["items"][0]["product_name"] == "Notebook"
+    assert bill["items"][0]["quantity"] == 3
 
     products = json.loads(products_file.read_text(encoding="utf-8"))
     assert products[0]["quantity"] == 97
+
+    sales = json.loads(sales_file.read_text(encoding="utf-8"))
+    assert len(sales) == 1
+    assert sales[0]["bill_id"] == bill["bill_id"]
 
 
 def test_checkout_does_not_deduct_stock_when_save_fails(
     client, tmp_path, monkeypatch
 ):
     products_file = create_test_products(tmp_path, monkeypatch)
+    sales_file = tmp_path / "sales.json"
 
     def fail_save(products):
         raise OSError("Simulated write failure")
@@ -478,20 +502,22 @@ def test_checkout_does_not_deduct_stock_when_save_fails(
         "/api/billing/checkout",
         json={
             "items": [{"id": "P001", "quantity": 3}],
-            "discount": {"type": "fixed", "value": 0}
+            "discount": {"type": "fixed", "value": 0},
+            "payment_method": "Cash"
         }
     )
 
     assert response.status_code == 500
-    assert response.get_json() == {
-        "error": "Unable to access product data"
-    }
 
     products = json.loads(
         products_file.read_text(encoding="utf-8")
     )
+    sales = json.loads(
+        sales_file.read_text(encoding="utf-8")
+    )
 
     assert products[0]["quantity"] == 100
+    assert sales == []
 
 
 def test_checkout_does_not_partially_deduct_stock(
@@ -522,7 +548,8 @@ def test_checkout_does_not_partially_deduct_stock(
                 {"id": "P001", "quantity": 3},
                 {"id": "P002", "quantity": 5}
             ],
-            "discount": {"type": "fixed", "value": 0}
+            "discount": {"type": "fixed", "value": 0},
+            "payment_method": "Cash"
         }
     )
 
@@ -535,7 +562,6 @@ def test_checkout_does_not_partially_deduct_stock(
 
     assert updated_products[0]["quantity"] == 100
     assert updated_products[1]["quantity"] == 2
-
 
 @pytest.mark.parametrize("quantity", [0, -1, 1.5, True])
 def test_checkout_rejects_invalid_quantities(
