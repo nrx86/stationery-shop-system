@@ -134,7 +134,7 @@ def test_add_product(client, tmp_path, monkeypatch):
     assert response.status_code == 201
     assert response.get_json()["message"] == "Product added successfully"
 
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
 
     assert len(products) == 2
     assert products[1]["id"] == "P002"
@@ -186,7 +186,7 @@ def test_update_product(client, tmp_path, monkeypatch):
 
     assert response.status_code == 200
 
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
 
     assert products[0]["name"] == "Updated Notebook"
     assert products[0]["price"] == 60.00
@@ -215,7 +215,7 @@ def test_delete_product(client, tmp_path, monkeypatch):
 
     assert response.status_code == 200
 
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
 
     assert len(products) == 0
 
@@ -229,14 +229,13 @@ def test_delete_nonexistent_product(client, tmp_path, monkeypatch):
 
 
 def test_invalid_product_data_structure(client, tmp_path, monkeypatch):
-    products_file = tmp_path / "products.json"
-
-    products_file.write_text(
-        '{"id": "P001", "name": "Notebook"}',
-        encoding="utf-8"
-    )
-
-    monkeypatch.setattr("app.PRODUCTS_FILE", products_file)
+    products_file = tmp_path / "store.json"
+    products_file.write_text(json.dumps({
+        "schema_version": 1,
+        "products": {"id": "P001", "name": "Notebook"},
+        "sales": [],
+    }), encoding="utf-8")
+    monkeypatch.setattr("app.JSON_STATE_FILE", products_file)
 
     response = client.get("/api/products")
 
@@ -247,16 +246,16 @@ def test_invalid_product_data_structure(client, tmp_path, monkeypatch):
 
 
 def test_product_file_write_error(client, tmp_path, monkeypatch):
-    products_file = tmp_path / "products.json"
-
-    products_file.write_text("[]", encoding="utf-8")
-
-    monkeypatch.setattr("app.PRODUCTS_FILE", products_file)
+    products_file = tmp_path / "store.json"
+    products_file.write_text(json.dumps({
+        "schema_version": 1, "products": [], "sales": []
+    }), encoding="utf-8")
+    monkeypatch.setattr("app.JSON_STATE_FILE", products_file)
 
     def fail_save(products):
         raise OSError("Simulated write failure")
 
-    monkeypatch.setattr("app.save_products", fail_save)
+    monkeypatch.setattr("app._save_json_state", fail_save)
 
     response = client.post(
         "/api/products",
@@ -422,13 +421,12 @@ def test_negative_discount_rejected(client, tmp_path, monkeypatch):
 def test_invalid_product_price_in_bill(client, tmp_path, monkeypatch):
     products_file = create_test_products(tmp_path, monkeypatch)
 
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
     products[0]["price"] = "invalid"
 
-    products_file.write_text(
-        json.dumps(products),
-        encoding="utf-8"
-    )
+    state = read_test_state(products_file)
+    state["products"] = products
+    write_test_state(products_file, state)
 
     response = client.post(
         "/api/billing/calculate",
@@ -459,13 +457,12 @@ def test_checkout_rejects_insufficient_stock(client, tmp_path, monkeypatch):
     assert response.status_code == 400
     assert response.get_json()["error"] == "Insufficient stock for Notebook"
 
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
     assert products[0]["quantity"] == 100
 
 
 def test_checkout_successfully_deducts_stock(client, tmp_path, monkeypatch):
     products_file = create_test_products(tmp_path, monkeypatch)
-    sales_file = tmp_path / "sales.json"
 
     response = client.post(
         "/api/billing/checkout",
@@ -491,10 +488,10 @@ def test_checkout_successfully_deducts_stock(client, tmp_path, monkeypatch):
     assert bill["items"][0]["product_name"] == "Notebook"
     assert bill["items"][0]["quantity"] == 3
 
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
     assert products[0]["quantity"] == 97
 
-    sales = json.loads(sales_file.read_text(encoding="utf-8"))
+    sales = read_test_state(products_file)["sales"]
     assert len(sales) == 1
     assert sales[0]["bill_id"] == bill["bill_id"]
 
@@ -503,12 +500,11 @@ def test_checkout_does_not_deduct_stock_when_save_fails(
     client, tmp_path, monkeypatch
 ):
     products_file = create_test_products(tmp_path, monkeypatch)
-    sales_file = tmp_path / "sales.json"
 
     def fail_save(products):
         raise OSError("Simulated write failure")
 
-    monkeypatch.setattr("app.save_products", fail_save)
+    monkeypatch.setattr("app._save_json_state", fail_save)
 
     response = client.post(
         "/api/billing/checkout",
@@ -521,12 +517,8 @@ def test_checkout_does_not_deduct_stock_when_save_fails(
 
     assert response.status_code == 500
 
-    products = json.loads(
-        products_file.read_text(encoding="utf-8")
-    )
-    sales = json.loads(
-        sales_file.read_text(encoding="utf-8")
-    )
+    products = read_test_state(products_file)["products"]
+    sales = read_test_state(products_file)["sales"]
 
     assert products[0]["quantity"] == 100
     assert sales == []
@@ -537,9 +529,7 @@ def test_checkout_does_not_partially_deduct_stock(
 ):
     products_file = create_test_products(tmp_path, monkeypatch)
 
-    products = json.loads(
-        products_file.read_text(encoding="utf-8")
-    )
+    products = read_test_state(products_file)["products"]
 
     products.append({
         "id": "P002",
@@ -548,10 +538,9 @@ def test_checkout_does_not_partially_deduct_stock(
         "quantity": 2
     })
 
-    products_file.write_text(
-        json.dumps(products),
-        encoding="utf-8"
-    )
+    state = read_test_state(products_file)
+    state["products"] = products
+    write_test_state(products_file, state)
 
     response = client.post(
         "/api/billing/checkout",
@@ -568,9 +557,7 @@ def test_checkout_does_not_partially_deduct_stock(
     assert response.status_code == 400
     assert response.get_json()["error"] == "Insufficient stock for Blue Pen"
 
-    updated_products = json.loads(
-        products_file.read_text(encoding="utf-8")
-    )
+    updated_products = read_test_state(products_file)["products"]
 
     assert updated_products[0]["quantity"] == 100
     assert updated_products[1]["quantity"] == 2
@@ -666,7 +653,7 @@ def test_checkout_is_idempotent(client, tmp_path, monkeypatch):
     assert second_response.get_json()["duplicate"] is True
     assert second_response.get_json()["bill"] == first_response.get_json()["bill"]
 
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
     sales = json.loads(
         (tmp_path / "sales.json").read_text(encoding="utf-8")
     )
@@ -677,7 +664,6 @@ def test_checkout_is_idempotent(client, tmp_path, monkeypatch):
 
 def test_sales_history_returns_newest_sale_first(client, tmp_path, monkeypatch):
     create_test_products(tmp_path, monkeypatch)
-    sales_file = tmp_path / "sales.json"
     sales_file.write_text(
         json.dumps([
             {
@@ -710,20 +696,21 @@ def test_dashboard_summarizes_inventory_and_sales(
     client, tmp_path, monkeypatch
 ):
     products_file = create_test_products(tmp_path, monkeypatch)
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
     products[0]["quantity"] = 5
-    products_file.write_text(json.dumps(products), encoding="utf-8")
+    state = read_test_state(products_file)
+    state["products"] = products
+    write_test_state(products_file, state)
 
-    (tmp_path / "sales.json").write_text(
-        json.dumps([{
-            "bill_id": "BILL-1",
-            "timestamp": "2026-01-01T10:00:00+05:30",
-            "payment_method": "Cash",
-            "items": [{"quantity": 3}],
-            "total": "135.00"
-        }]),
-        encoding="utf-8"
-    )
+    state = read_test_state(products_file)
+    state["sales"] = [{
+        "bill_id": "BILL-1",
+        "timestamp": "2026-01-01T10:00:00+05:30",
+        "payment_method": "Cash",
+        "items": [{"quantity": 3}],
+        "total": "135.00"
+    }]
+    write_test_state(products_file, state)
 
     response = client.get("/api/dashboard")
 
@@ -857,7 +844,13 @@ def test_sales_history_paginates_and_reports_metadata(client, tmp_path, monkeypa
         }
         for index in range(1, 56)
     ]
-    (tmp_path / "sales.json").write_text(json.dumps(sales), encoding="utf-8")
+    state_file = tmp_path / "store.json"
+    state_file.write_text(json.dumps({
+        "schema_version": 1,
+        "products": [{"id": "P001", "name": "Notebook", "price": 50.0, "quantity": 100}],
+        "sales": sales,
+    }), encoding="utf-8")
+    monkeypatch.setattr("app.JSON_STATE_FILE", state_file)
 
     response = client.get("/api/sales?page=2&page_size=20")
 
@@ -871,19 +864,15 @@ def test_sales_history_paginates_and_reports_metadata(client, tmp_path, monkeypa
 
 def test_sales_history_caps_page_size_at_100(client, tmp_path, monkeypatch):
     create_test_products(tmp_path, monkeypatch)
-    (tmp_path / "sales.json").write_text(
-        json.dumps([
-            {
-                "bill_id": f"BILL-{index:03d}",
-                "timestamp": "2026-01-01T10:00:00+05:30",
-                "payment_method": "Cash",
-                "items": [],
-                "total": "10.00"
-            }
-            for index in range(105)
-        ]),
-        encoding="utf-8"
-    )
+    state = read_test_state(create_test_products(tmp_path, monkeypatch))
+    state["sales"] = [{
+        "bill_id": f"BILL-{index:03d}",
+        "timestamp": "2026-01-01T10:00:00+05:30",
+        "payment_method": "Cash",
+        "items": [],
+        "total": "10.00"
+    } for index in range(105)]
+    write_test_state(app.JSON_STATE_FILE, state)
 
     response = client.get("/api/sales?page_size=500")
 
