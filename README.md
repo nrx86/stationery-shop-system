@@ -44,7 +44,9 @@ stationery-shop-system/
 │
 ├── backend/
 ├── data/
-│   └── products.json
+│   ├── products.json       # legacy import source
+│   ├── sales.json          # legacy import source
+│   └── store.json          # generated canonical local state (gitignored)
 ├── bills/
 ├── templates/
 │   └── index.html
@@ -93,11 +95,29 @@ Set `DATABASE_URL` to enable the PostgreSQL storage adapter:
 DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
 ```
 
-When `DATABASE_URL` is absent, the application uses the local JSON files for
-development. When it is present, products, sales, checkout transactions,
+When `DATABASE_URL` is absent, local development uses one canonical
+`data/store.json` document containing both products and sales. Each update is
+written to a temporary file, flushed, and atomically replaces the previous
+state. A cross-process file lock serializes JSON reads and writes across local
+application workers; the process-local lock alone is not treated as sufficient.
+
+On first JSON-mode access, if `data/store.json` does not exist, the application
+imports the existing `data/products.json` and `data/sales.json` files once.
+The legacy files are left untouched as a recovery copy. After import,
+`store.json` is authoritative; subsequent requests do not merge or reread the
+legacy files. The canonical state file and its lock/temp files are ignored by
+Git.
+
+When `DATABASE_URL` is present, products, sales, checkout transactions,
 dashboard summaries and sales history use PostgreSQL tables and transactions.
-Schema changes are applied only through the explicit, versioned migration
-command; normal application requests never execute schema DDL.
+PostgreSQL checkout remains a single database transaction with row locking and
+idempotency protection. Schema changes are applied only through the explicit,
+versioned migration command; normal application requests never execute schema
+DDL.
+
+The JSON backend is intended for local development and a single shared
+filesystem. It is not a substitute for a shared transactional database across
+independent serverless instances; production deployments must use PostgreSQL.
 
 After setting `DATABASE_URL`, run this once for the target database before
 starting or deploying the application:
@@ -130,9 +150,10 @@ ADMIN_PASSWORD_HASH=<werkzeug-password-hash>
 SESSION_COOKIE_SECURE=true
 ```
 
-The PostgreSQL schema is created by the application on first database-backed
-request. Existing JSON records are not migrated automatically. Create a
-separate, verified migration plan before importing any local products or sales.
+Apply the PostgreSQL schema explicitly with `python database.py migrate`
+before deploying. The application does not import JSON records into PostgreSQL.
+Create and verify a separate data-import plan before moving any local products
+or sales into a production database.
 
 ### 1. Clone the repository
 
