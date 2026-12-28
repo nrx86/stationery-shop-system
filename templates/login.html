@@ -4,15 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#17191D">
-  <title>Sign in | Stationery Shop</title>
+  <title>Admin Sign in | Stationery Shop</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/login.css') }}">
 </head>
 <body>
   <main class="login-shell">
     <div class="brand"><span class="brand-mark">S.</span><span>Stationery Shop</span></div>
-    <p class="eyebrow">STAFF SIGN IN</p>
+    <p class="eyebrow">ADMIN SIGN IN</p>
     <h1>Welcome back.</h1>
-    <p class="intro">Sign in to manage stock, prepare bills and review shop sales.</p>
+    <p class="intro">Sign in to manage products, inventory, billing and shop sales.</p>
     <form id="login-form" data-login-url="{{ url_for('login') }}" data-home-url="{{ url_for('home') }}">
       <label for="username">Username</label>
       <input id="username" name="username" autocomplete="username" required>
@@ -26,7 +26,7 @@
       <p id="login-message" role="alert" aria-live="polite"></p>
       <button id="login-submit" type="submit">Sign in</button>
     </form>
-    <p class="form-note">Private shop workspace</p>
+    <p class="form-note">Private administrator workspace</p>
   </main>
   <script src="{{ url_for('static', filename='js/login.js') }}" defer></script>
 </body>
