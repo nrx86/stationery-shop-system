@@ -654,35 +654,32 @@ def test_checkout_is_idempotent(client, tmp_path, monkeypatch):
     assert second_response.get_json()["bill"] == first_response.get_json()["bill"]
 
     products = read_test_state(products_file)["products"]
-    sales = json.loads(
-        (tmp_path / "sales.json").read_text(encoding="utf-8")
-    )
+    sales = read_test_state(products_file)["sales"]
 
     assert products[0]["quantity"] == 97
     assert len(sales) == 1
 
 
 def test_sales_history_returns_newest_sale_first(client, tmp_path, monkeypatch):
-    create_test_products(tmp_path, monkeypatch)
-    sales_file.write_text(
-        json.dumps([
-            {
-                "bill_id": "BILL-1",
-                "timestamp": "2026-01-01T10:00:00+05:30",
-                "payment_method": "Cash",
-                "items": [],
-                "total": "10.00"
-            },
-            {
-                "bill_id": "BILL-2",
-                "timestamp": "2026-01-02T10:00:00+05:30",
-                "payment_method": "UPI",
-                "items": [],
-                "total": "20.00"
-            }
-        ]),
-        encoding="utf-8"
-    )
+    state_file = create_test_products(tmp_path, monkeypatch)
+    state = read_test_state(state_file)
+    state["sales"] = [
+        {
+            "bill_id": "BILL-1",
+            "timestamp": "2026-01-01T10:00:00+05:30",
+            "payment_method": "Cash",
+            "items": [],
+            "total": "10.00"
+        },
+        {
+            "bill_id": "BILL-2",
+            "timestamp": "2026-01-02T10:00:00+05:30",
+            "payment_method": "UPI",
+            "items": [],
+            "total": "20.00"
+        }
+    ]
+    write_test_state(state_file, state)
 
     response = client.get("/api/sales")
 
@@ -863,8 +860,8 @@ def test_sales_history_paginates_and_reports_metadata(client, tmp_path, monkeypa
 
 
 def test_sales_history_caps_page_size_at_100(client, tmp_path, monkeypatch):
-    create_test_products(tmp_path, monkeypatch)
-    state = read_test_state(create_test_products(tmp_path, monkeypatch))
+    state_file = create_test_products(tmp_path, monkeypatch)
+    state = read_test_state(state_file)
     state["sales"] = [{
         "bill_id": f"BILL-{index:03d}",
         "timestamp": "2026-01-01T10:00:00+05:30",
@@ -872,7 +869,7 @@ def test_sales_history_caps_page_size_at_100(client, tmp_path, monkeypatch):
         "items": [],
         "total": "10.00"
     } for index in range(105)]
-    write_test_state(app.JSON_STATE_FILE, state)
+    write_test_state(state_file, state)
 
     response = client.get("/api/sales?page_size=500")
 
