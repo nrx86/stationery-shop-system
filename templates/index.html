@@ -4,6 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
 
     <title>Stationery Shop | Management System</title>
 
@@ -18,7 +19,10 @@
             <span>Stationery Shop</span>
         </div>
 
-        <span class="system-label">SHOP MANAGEMENT SYSTEM</span>
+        <div class="topbar-actions">
+            <span class="system-label">SHOP MANAGEMENT SYSTEM</span>
+            <button type="button" id="logout-btn" class="secondary-btn">Log out</button>
+        </div>
     </header>
 
     <nav class="main-navigation" aria-label="Main navigation">
@@ -33,9 +37,53 @@
             Billing
         </button>
 
+        <button type="button" id="dashboard-tab-btn" class="nav-tab" role="tab" aria-selected="false"
+            aria-controls="dashboard-tab-panel">
+            Dashboard
+        </button>
+
+        <button type="button" id="sales-tab-btn" class="nav-tab" role="tab" aria-selected="false"
+            aria-controls="sales-tab-panel">
+            Sales History
+        </button>
+
     </nav>
 
     <main class="container">
+
+        <!-- DASHBOARD WORKSPACE -->
+
+        <section id="dashboard-tab-panel" class="tab-panel" role="tabpanel" aria-labelledby="dashboard-tab-btn" hidden>
+            <section class="page-heading">
+                <div>
+                    <p class="eyebrow">SHOP OVERVIEW</p>
+                    <h1>Dashboard</h1>
+                    <p class="subtitle">A quick view of sales and inventory performance.</p>
+                </div>
+                <div class="date-label">PAPER &amp; LEDGER</div>
+            </section>
+
+            <section class="dashboard-grid" aria-label="Shop summary">
+                <article class="dashboard-card">
+                    <span>Total Sales</span>
+                    <strong id="dashboard-total-sales">₹0.00</strong>
+                </article>
+                <article class="dashboard-card">
+                    <span>Completed Bills</span>
+                    <strong id="dashboard-sale-count">0</strong>
+                </article>
+                <article class="dashboard-card">
+                    <span>Products</span>
+                    <strong id="dashboard-product-count">0</strong>
+                </article>
+                <article class="dashboard-card">
+                    <span>Low Stock Items</span>
+                    <strong id="dashboard-low-stock-count">0</strong>
+                </article>
+            </section>
+
+            <p id="dashboard-message" role="status" aria-live="polite"></p>
+        </section>
 
         <!-- INVENTORY WORKSPACE -->
 
@@ -272,6 +320,40 @@
                     </section>
 
                 </section>
+
+        <!-- SALES HISTORY WORKSPACE -->
+
+        <section id="sales-tab-panel" class="tab-panel" role="tabpanel" aria-labelledby="sales-tab-btn" hidden>
+            <section class="page-heading">
+                <div>
+                    <p class="eyebrow">SALES MANAGEMENT</p>
+                    <h1>Sales History</h1>
+                    <p class="subtitle">Review completed bills and reprint receipts.</p>
+                </div>
+                <div class="date-label">TRANSACTION LEDGER</div>
+            </section>
+
+            <section class="sales-history-section">
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>BILL ID</th>
+                                <th>DATE</th>
+                                <th>PAYMENT</th>
+                                <th>ITEMS</th>
+                                <th>TOTAL</th>
+                                <th>ACTIONS</th>
+                            </tr>
+                        </thead>
+                        <tbody id="sales-history-list">
+                            <tr><td colspan="6">Loading sales history...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <p id="sales-message" role="status" aria-live="polite"></p>
+            </section>
+        </section>
 
 
     </main>

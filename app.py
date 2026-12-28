@@ -1,18 +1,161 @@
 
 import json
 import math
+import os
+import secrets
+import threading
 import uuid
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from functools import wraps
 from pathlib import Path
 
-from flask import Flask, jsonify, render_template, request
+from flask import (
+    Flask,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from werkzeug.security import check_password_hash
+
+from database import (
+    DatabaseConflictError,
+    DatabaseError,
+    PostgresStore,
+)
 
 app = Flask(__name__)
+
+app.config.update(
+    SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "").lower()
+    in {"1", "true", "yes"},
+)
+
+DATA_LOCK = threading.RLock()
+
+
+class InvalidStoredDataError(ValueError):
+    """Raised when a persisted JSON record fails server-side validation."""
 
 BASE_DIR = Path(__file__).resolve().parent
 PRODUCTS_FILE = BASE_DIR / "data" / "products.json"
 SALES_FILE = BASE_DIR / "data" / "sales.json"
+DATABASE_STORE = PostgresStore()
+
+
+def database_enabled():
+    return bool(os.environ.get("DATABASE_URL"))
+
+
+# --------------------------------------------------
+# AUTHENTICATION AND REQUEST SECURITY
+# --------------------------------------------------
+
+def _admin_credentials():
+    return (
+        os.environ.get("ADMIN_USERNAME", "admin"),
+        os.environ.get("ADMIN_PASSWORD_HASH"),
+    )
+
+
+def current_csrf_token():
+    token = session.get("csrf_token")
+
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["csrf_token"] = token
+
+    return token
+
+
+def is_authenticated():
+    return session.get("authenticated") is True
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not is_authenticated():
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "Authentication required"}), 401
+
+            return redirect(url_for("login"))
+
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            expected_token = session.get("csrf_token")
+            provided_token = request.headers.get("X-CSRF-Token")
+
+            if not expected_token or not secrets.compare_digest(
+                expected_token, provided_token or ""
+            ):
+                return jsonify({"error": "Invalid CSRF token"}), 403
+
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def data_locked(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        with DATA_LOCK:
+            return view(*args, **kwargs)
+
+    return wrapped
+
+
+@app.context_processor
+def inject_security_context():
+    return {"csrf_token": current_csrf_token()}
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "GET":
+        if is_authenticated():
+            return redirect(url_for("home"))
+
+        return render_template("login.html")
+
+    data = request.get_json(silent=True) or request.form
+    username = data.get("username", "")
+    password = data.get("password", "")
+    configured_username, password_hash = _admin_credentials()
+
+    if not password_hash:
+        return jsonify({
+            "error": "Admin authentication is not configured"
+        }), 503
+
+    if (
+        not isinstance(username, str)
+        or not isinstance(password, str)
+        or not secrets.compare_digest(username, configured_username)
+        or not check_password_hash(password_hash, password)
+    ):
+        return jsonify({"error": "Invalid username or password"}), 401
+
+    session.clear()
+    session["authenticated"] = True
+    session["csrf_token"] = secrets.token_urlsafe(32)
+
+    if request.is_json:
+        return jsonify({"message": "Login successful"}), 200
+
+    return redirect(url_for("home"))
+
+
+@app.route("/logout", methods=["POST"])
+@login_required
+def logout():
+    session.clear()
+    return jsonify({"message": "Logged out successfully"}), 200
 
 
 # --------------------------------------------------
@@ -20,13 +163,31 @@ SALES_FILE = BASE_DIR / "data" / "sales.json"
 # --------------------------------------------------
 
 def read_products():
+    if database_enabled():
+        return DATABASE_STORE.list_products()
+
     with open(PRODUCTS_FILE, "r", encoding="utf-8") as file:
         products = json.load(file)
 
     if not isinstance(products, list):
-        raise ValueError("Product data must be a list")
+        raise InvalidStoredDataError("Product data must be a list")
 
-    return products
+    normalized_products = []
+    product_ids = set()
+
+    for product in products:
+        normalized_product, error = validate_product(product)
+
+        if error:
+            raise InvalidStoredDataError(error)
+
+        if normalized_product["id"] in product_ids:
+            raise ValueError("Duplicate product ID in product data")
+
+        product_ids.add(normalized_product["id"])
+        normalized_products.append(normalized_product)
+
+    return normalized_products
 
 
 def save_products(products):
@@ -39,11 +200,20 @@ def save_products(products):
 
 
 def read_sales():
+    if database_enabled():
+        return DATABASE_STORE.list_sales()
+
     with open(SALES_FILE, "r", encoding="utf-8") as file:
         sales = json.load(file)
 
     if not isinstance(sales, list):
-        raise ValueError("Sales data must be a list")
+        raise InvalidStoredDataError("Sales data must be a list")
+
+    for sale in sales:
+        if not isinstance(sale, dict) or not isinstance(
+            sale.get("items", []), list
+        ):
+            raise InvalidStoredDataError("Invalid sales data record")
 
     return sales
 
@@ -137,6 +307,7 @@ def calculate_discount(subtotal, discount_type, discount_value):
 # --------------------------------------------------
 
 @app.route("/")
+@login_required
 def home():
     return render_template("index.html")
 
@@ -146,8 +317,12 @@ def home():
 # --------------------------------------------------
 
 @app.route("/api/products", methods=["GET"])
+@login_required
 def get_products():
     try:
+        if database_enabled():
+            return jsonify(DATABASE_STORE.list_products()), 200
+
         products = read_products()
         return jsonify(products), 200
 
@@ -156,7 +331,7 @@ def get_products():
             "error": "Product data file not found"
         }), 404
 
-    except (json.JSONDecodeError, ValueError):
+    except (json.JSONDecodeError, InvalidStoredDataError):
         return jsonify({
             "error": "Invalid product data"
         }), 500
@@ -166,12 +341,127 @@ def get_products():
             "error": "Unable to access product data"
         }), 500
 
+    except DatabaseError as error:
+        app.logger.exception("Product database read failed")
+        return jsonify({"error": str(error)}), 503
+
+
+# --------------------------------------------------
+# SALES AND DASHBOARD API
+# --------------------------------------------------
+
+@app.route("/api/sales", methods=["GET"])
+@login_required
+def get_sales():
+    try:
+        if database_enabled():
+            return jsonify(DATABASE_STORE.list_sales()), 200
+
+        sales = read_sales()
+        return jsonify(list(reversed(sales))), 200
+
+    except FileNotFoundError:
+        return jsonify({
+            "error": "Sales data file not found"
+        }), 404
+
+    except (json.JSONDecodeError, ValueError):
+        return jsonify({
+            "error": "Invalid sales data"
+        }), 500
+
+    except OSError:
+        return jsonify({
+            "error": "Unable to access sales data"
+        }), 500
+
+    except DatabaseError as error:
+        app.logger.exception("Sales database read failed")
+        return jsonify({"error": str(error)}), 503
+
+
+@app.route("/api/dashboard", methods=["GET"])
+@login_required
+def get_dashboard():
+    try:
+        if database_enabled():
+            return jsonify(DATABASE_STORE.dashboard()), 200
+
+        products = read_products()
+        sales = read_sales()
+        total_sales = Decimal("0.00")
+        total_units_sold = 0
+
+        for sale in sales:
+            try:
+                sale_total = Decimal(str(sale.get("total", "")))
+            except (InvalidOperation, ValueError, TypeError):
+                return jsonify({
+                    "error": "Invalid sale total"
+                }), 500
+
+            if not sale_total.is_finite() or sale_total < 0:
+                return jsonify({
+                    "error": "Invalid sale total"
+                }), 500
+
+            total_sales += sale_total
+
+            for item in sale.get("items", []):
+                quantity = item.get("quantity", 0)
+
+                if (
+                    isinstance(quantity, bool)
+                    or not isinstance(quantity, int)
+                    or quantity < 0
+                ):
+                    return jsonify({
+                        "error": "Invalid sale quantity"
+                    }), 500
+
+                total_units_sold += quantity
+
+        return jsonify({
+            "product_count": len(products),
+            "low_stock_count": sum(
+                product["quantity"] <= 10 for product in products
+            ),
+            "total_units_in_stock": sum(
+                product["quantity"] for product in products
+            ),
+            "sale_count": len(sales),
+            "total_units_sold": total_units_sold,
+            "total_sales": str(total_sales.quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )),
+        }), 200
+
+    except FileNotFoundError:
+        return jsonify({
+            "error": "Required dashboard data file not found"
+        }), 404
+
+    except (json.JSONDecodeError, ValueError):
+        return jsonify({
+            "error": "Invalid dashboard data"
+        }), 500
+
+    except OSError:
+        return jsonify({
+            "error": "Unable to access dashboard data"
+        }), 500
+
+    except DatabaseError as error:
+        app.logger.exception("Dashboard database read failed")
+        return jsonify({"error": str(error)}), 503
+
 
 # --------------------------------------------------
 # BILL CALCULATION API
 # --------------------------------------------------
 
 @app.route("/api/billing/calculate", methods=["POST"])
+@login_required
 def calculate_bill():
     data = request.get_json(silent=True)
 
@@ -270,6 +560,12 @@ def calculate_bill():
             "total": str(total)
         }), 200
 
+    except InvalidStoredDataError as error:
+        if str(error) == "Price must be a valid number":
+            return jsonify({"error": "Invalid product price"}), 500
+
+        return jsonify({"error": "Invalid product data"}), 500
+
     except ValueError as error:
         return jsonify({"error": str(error)}), 400
 
@@ -288,12 +584,18 @@ def calculate_bill():
             "error": "Unable to access product data"
         }), 500
 
+    except DatabaseError as error:
+        app.logger.exception("Billing calculation database read failed")
+        return jsonify({"error": str(error)}), 503
+
 
 # --------------------------------------------------
 # CHECKOUT API
 # --------------------------------------------------
 
 @app.route("/api/billing/checkout", methods=["POST"])
+@login_required
+@data_locked
 def checkout():
     data = request.get_json(silent=True)
 
@@ -306,10 +608,22 @@ def checkout():
         {"type": "percentage", "value": 0}
     )
     payment_method = data.get("payment_method")
+    idempotency_key = request.headers.get("Idempotency-Key") or data.get(
+        "checkout_id"
+    )
 
     if payment_method not in ("Cash", "UPI"):
         return jsonify({
             "error": "Payment method must be Cash or UPI"
+        }), 400
+
+    if (
+        not isinstance(idempotency_key, str)
+        or not idempotency_key.strip()
+        or len(idempotency_key) > 128
+    ):
+        return jsonify({
+            "error": "A valid Idempotency-Key is required"
         }), 400
 
     if not isinstance(items, list) or not items:
@@ -323,9 +637,30 @@ def checkout():
     discount_type = discount.get("type")
     discount_value = discount.get("value")
 
+    if database_enabled():
+        try:
+            return jsonify(DATABASE_STORE.checkout(
+                data, idempotency_key, calculate_discount
+            )), 200
+        except DatabaseConflictError as error:
+            return jsonify({"error": str(error)}), 409
+        except DatabaseError as error:
+            app.logger.exception("Checkout database operation failed")
+            return jsonify({"error": str(error)}), 503
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+
     try:
         products = read_products()
         sales = read_sales()
+
+        for existing_sale in sales:
+            if existing_sale.get("idempotency_key") == idempotency_key:
+                return jsonify({
+                    "message": "Bill already finalized",
+                    "bill": existing_sale,
+                    "duplicate": True,
+                }), 200
 
         product_lookup = {
             product["id"]: product for product in products
@@ -451,6 +786,7 @@ def checkout():
             "bill_id": bill_id,
             "timestamp": timestamp,
             "payment_method": payment_method,
+            "idempotency_key": idempotency_key,
             "items": sale_items,
             "subtotal": str(subtotal),
             "discount_type": discount_type,
@@ -499,6 +835,11 @@ def checkout():
             "bill": sale_record
         }), 200
 
+    except InvalidStoredDataError:
+        return jsonify({
+            "error": "Invalid product or sales data"
+        }), 500
+
     except ValueError as error:
         return jsonify({"error": str(error)}), 400
 
@@ -523,6 +864,8 @@ def checkout():
 # --------------------------------------------------
 
 @app.route("/api/products", methods=["POST"])
+@login_required
+@data_locked
 def add_product():
     data = request.get_json(silent=True)
 
@@ -530,6 +873,19 @@ def add_product():
 
     if error:
         return jsonify({"error": error}), 400
+
+    if database_enabled():
+        try:
+            DATABASE_STORE.add_product(product)
+            return jsonify({
+                "message": "Product added successfully",
+                "product": product
+            }), 201
+        except DatabaseConflictError as conflict:
+            return jsonify({"error": str(conflict)}), 409
+        except DatabaseError as database_error:
+            app.logger.exception("Product database insert failed")
+            return jsonify({"error": str(database_error)}), 503
 
     try:
         products = read_products()
@@ -553,7 +909,7 @@ def add_product():
             "error": "Product data file not found"
         }), 404
 
-    except (json.JSONDecodeError, ValueError):
+    except (json.JSONDecodeError, InvalidStoredDataError):
         return jsonify({
             "error": "Invalid product data"
         }), 500
@@ -569,6 +925,8 @@ def add_product():
 # --------------------------------------------------
 
 @app.route("/api/products/<product_id>", methods=["PUT"])
+@login_required
+@data_locked
 def update_product(product_id):
     data = request.get_json(silent=True)
 
@@ -586,6 +944,19 @@ def update_product(product_id):
 
     if error:
         return jsonify({"error": error}), 400
+
+    if database_enabled():
+        try:
+            if not DATABASE_STORE.update_product(product):
+                return jsonify({"error": "Product not found"}), 404
+
+            return jsonify({
+                "message": "Product updated successfully",
+                "product": product
+            }), 200
+        except DatabaseError as database_error:
+            app.logger.exception("Product database update failed")
+            return jsonify({"error": str(database_error)}), 503
 
     try:
         products = read_products()
@@ -607,7 +978,7 @@ def update_product(product_id):
             "error": "Product data file not found"
         }), 404
 
-    except (json.JSONDecodeError, ValueError):
+    except (json.JSONDecodeError, InvalidStoredDataError):
         return jsonify({
             "error": "Invalid product data"
         }), 500
@@ -623,7 +994,24 @@ def update_product(product_id):
 # --------------------------------------------------
 
 @app.route("/api/products/<product_id>", methods=["DELETE"])
+@login_required
+@data_locked
 def delete_product(product_id):
+    if database_enabled():
+        try:
+            deleted_product = DATABASE_STORE.delete_product(product_id)
+
+            if deleted_product is None:
+                return jsonify({"error": "Product not found"}), 404
+
+            return jsonify({
+                "message": "Product deleted successfully",
+                "product": deleted_product
+            }), 200
+        except DatabaseError as database_error:
+            app.logger.exception("Product database delete failed")
+            return jsonify({"error": str(database_error)}), 503
+
     try:
         products = read_products()
 
@@ -644,7 +1032,7 @@ def delete_product(product_id):
             "error": "Product data file not found"
         }), 404
 
-    except (json.JSONDecodeError, ValueError):
+    except (json.JSONDecodeError, InvalidStoredDataError):
         return jsonify({
             "error": "Invalid product data"
         }), 500
@@ -660,4 +1048,9 @@ def delete_product(product_id):
 # --------------------------------------------------
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    debug_enabled = os.environ.get("FLASK_DEBUG", "").lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    app.run(debug=debug_enabled)

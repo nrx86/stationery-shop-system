@@ -1,15 +1,36 @@
 import json
 
 import pytest
+from werkzeug.security import generate_password_hash
 
 from app import app
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
     app.config["TESTING"] = True
+    app.config["SECRET_KEY"] = "test-secret-key"
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv(
+        "ADMIN_PASSWORD_HASH",
+        generate_password_hash("test-password")
+    )
 
     with app.test_client() as test_client:
+        response = test_client.post(
+            "/login",
+            json={
+                "username": "admin",
+                "password": "test-password"
+            }
+        )
+        assert response.status_code == 200
+
+        with test_client.session_transaction() as session:
+            csrf_token = session["csrf_token"]
+
+        test_client.environ_base["HTTP_X_CSRF_TOKEN"] = csrf_token
+        test_client.environ_base["HTTP_IDEMPOTENCY_KEY"] = "test-checkout"
         yield test_client
 
 
@@ -578,3 +599,149 @@ def test_checkout_rejects_invalid_quantities(
     )
 
     assert response.status_code == 400
+
+
+# ==========================================
+# SECURITY AND IDEMPOTENCY TESTS
+# ==========================================
+
+def test_api_requires_authentication(monkeypatch):
+    app.config["TESTING"] = True
+
+    with app.test_client() as unauthenticated_client:
+        response = unauthenticated_client.get("/api/products")
+
+    assert response.status_code == 401
+    assert response.get_json() == {
+        "error": "Authentication required"
+    }
+
+
+def test_login_rejects_invalid_credentials(monkeypatch):
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv(
+        "ADMIN_PASSWORD_HASH",
+        generate_password_hash("test-password")
+    )
+
+    with app.test_client() as unauthenticated_client:
+        response = unauthenticated_client.post(
+            "/login",
+            json={
+                "username": "admin",
+                "password": "wrong-password"
+            }
+        )
+
+    assert response.status_code == 401
+
+
+def test_state_changing_api_requires_csrf_token(client):
+    response = client.post(
+        "/api/billing/calculate",
+        headers={"X-CSRF-Token": "invalid-token"},
+        json={
+            "items": [{"id": "P001", "quantity": 1}],
+            "discount": {"type": "fixed", "value": 0}
+        }
+    )
+
+    assert response.status_code == 403
+    assert response.get_json() == {"error": "Invalid CSRF token"}
+
+
+def test_checkout_is_idempotent(client, tmp_path, monkeypatch):
+    products_file = create_test_products(tmp_path, monkeypatch)
+    checkout_headers = {"Idempotency-Key": "checkout-123"}
+    checkout_data = {
+        "items": [{"id": "P001", "quantity": 3}],
+        "discount": {"type": "fixed", "value": 0},
+        "payment_method": "Cash"
+    }
+
+    first_response = client.post(
+        "/api/billing/checkout",
+        headers=checkout_headers,
+        json=checkout_data
+    )
+    second_response = client.post(
+        "/api/billing/checkout",
+        headers=checkout_headers,
+        json=checkout_data
+    )
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    assert second_response.get_json()["duplicate"] is True
+    assert second_response.get_json()["bill"] == first_response.get_json()["bill"]
+
+    products = json.loads(products_file.read_text(encoding="utf-8"))
+    sales = json.loads(
+        (tmp_path / "sales.json").read_text(encoding="utf-8")
+    )
+
+    assert products[0]["quantity"] == 97
+    assert len(sales) == 1
+
+
+def test_sales_history_returns_newest_sale_first(client, tmp_path, monkeypatch):
+    create_test_products(tmp_path, monkeypatch)
+    sales_file = tmp_path / "sales.json"
+    sales_file.write_text(
+        json.dumps([
+            {
+                "bill_id": "BILL-1",
+                "timestamp": "2026-01-01T10:00:00+05:30",
+                "payment_method": "Cash",
+                "items": [],
+                "total": "10.00"
+            },
+            {
+                "bill_id": "BILL-2",
+                "timestamp": "2026-01-02T10:00:00+05:30",
+                "payment_method": "UPI",
+                "items": [],
+                "total": "20.00"
+            }
+        ]),
+        encoding="utf-8"
+    )
+
+    response = client.get("/api/sales")
+
+    assert response.status_code == 200
+    assert [sale["bill_id"] for sale in response.get_json()] == [
+        "BILL-2", "BILL-1"
+    ]
+
+
+def test_dashboard_summarizes_inventory_and_sales(
+    client, tmp_path, monkeypatch
+):
+    products_file = create_test_products(tmp_path, monkeypatch)
+    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products[0]["quantity"] = 5
+    products_file.write_text(json.dumps(products), encoding="utf-8")
+
+    (tmp_path / "sales.json").write_text(
+        json.dumps([{
+            "bill_id": "BILL-1",
+            "timestamp": "2026-01-01T10:00:00+05:30",
+            "payment_method": "Cash",
+            "items": [{"quantity": 3}],
+            "total": "135.00"
+        }]),
+        encoding="utf-8"
+    )
+
+    response = client.get("/api/dashboard")
+
+    assert response.status_code == 200
+    assert response.get_json() == {
+        "product_count": 1,
+        "low_stock_count": 1,
+        "total_units_in_stock": 5,
+        "sale_count": 1,
+        "total_units_sold": 3,
+        "total_sales": "135.00"
+    }

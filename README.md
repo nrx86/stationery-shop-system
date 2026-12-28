@@ -62,6 +62,62 @@ stationery-shop-system/
 
 ## How to Run the Project
 
+### Configure admin access
+
+The application requires an admin username and a Werkzeug password hash. Set
+these environment variables before starting the server:
+
+```text
+SECRET_KEY=<long-random-secret>
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD_HASH=<werkzeug-password-hash>
+SESSION_COOKIE_SECURE=false
+```
+
+Generate a password hash without storing the plaintext password in the project:
+
+```bash
+python -c "from werkzeug.security import generate_password_hash; print(generate_password_hash('replace-this-password'))"
+```
+
+Set `SESSION_COOKIE_SECURE=true` when serving the application over HTTPS.
+
+Checkout requests also require an `Idempotency-Key`; the frontend generates one
+per checkout attempt so a retried request cannot create a second sale.
+
+### Production database mode
+
+Set `DATABASE_URL` to enable the PostgreSQL storage adapter:
+
+```text
+DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
+```
+
+When `DATABASE_URL` is absent, the application uses the local JSON files for
+development. When it is present, products, sales, checkout transactions,
+dashboard summaries and sales history use PostgreSQL tables and transactions.
+The application does not automatically import, overwrite or migrate the
+existing JSON data files. A separately reviewed migration is required before
+using existing local records in production.
+
+### Vercel deployment preparation
+
+The included `vercel.json` points Vercel at the top-level Flask app and keeps
+local tests, caches, and JSON data out of the deployed function bundle.
+Configure these Vercel environment variables before deployment:
+
+```text
+DATABASE_URL=<managed-postgresql-connection-string>
+SECRET_KEY=<long-random-secret>
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD_HASH=<werkzeug-password-hash>
+SESSION_COOKIE_SECURE=true
+```
+
+The PostgreSQL schema is created by the application on first database-backed
+request. Existing JSON records are not migrated automatically. Create a
+separate, verified migration plan before importing any local products or sales.
+
 ### 1. Clone the repository
 
 ```bash
@@ -107,7 +163,7 @@ To run the automated tests:
 python -m pytest -v
 ```
 
-Current test results: **6 passed**
+Current test results: **39 passed**
 
 ## Project Status
 
