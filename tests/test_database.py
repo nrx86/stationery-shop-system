@@ -1,4 +1,5 @@
 import psycopg
+from decimal import Decimal
 
 from database import PostgresStore
 
@@ -52,3 +53,78 @@ def test_invalid_postgres_connection_timeout_uses_default(monkeypatch):
     PostgresStore()._connect()
 
     assert captured["connect_timeout"] == 5
+
+
+def test_list_sales_paginates_and_batches_items(monkeypatch):
+    class FakeCursor:
+        def __init__(self):
+            self.queries = []
+            self.rows = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            self.queries.append((query, params))
+            if "COUNT(*) AS total" in query:
+                self.rows = []
+            elif "FROM sales" in query:
+                self.rows = [{
+                    "bill_id": "BILL-1",
+                    "sale_timestamp": __import__("datetime").datetime(
+                        2026, 1, 1, 10, 0
+                    ),
+                    "payment_method": "Cash",
+                    "idempotency_key": "checkout-1",
+                    "subtotal": Decimal("20.00"),
+                    "discount_type": "fixed",
+                    "discount_value": Decimal("0.00"),
+                    "discount_amount": Decimal("0.00"),
+                    "total": Decimal("20.00"),
+                }]
+            elif "FROM sale_items" in query:
+                self.rows = [{
+                    "bill_id": "BILL-1",
+                    "product_id": "P001",
+                    "product_name": "Notebook",
+                    "unit_price": Decimal("10.00"),
+                    "quantity": 2,
+                    "line_total": Decimal("20.00"),
+                }]
+
+        def fetchone(self):
+            if self.queries[-1][0].startswith("SELECT COUNT"):
+                return {"total": 101}
+            return self.rows[0]
+
+        def fetchall(self):
+            return self.rows
+
+    class FakeConnection:
+        def __init__(self):
+            self.fake_cursor = FakeCursor()
+
+        def cursor(self):
+            return self.fake_cursor
+
+        def close(self):
+            pass
+
+    connection = FakeConnection()
+    store = PostgresStore("postgresql://unused")
+    monkeypatch.setattr(store, "_connection", lambda: connection)
+
+    result = store.list_sales(page=2, page_size=25)
+
+    assert result["total"] == 101
+    assert len(result["sales"]) == 1
+    assert result["sales"][0]["bill_id"] == "BILL-1"
+    assert result["sales"][0]["items"][0]["product_name"] == "Notebook"
+    assert result["sales"][0]["items"][0]["quantity"] == 2
+    assert len(connection.fake_cursor.queries) == 3
+    assert "LIMIT %s OFFSET %s" in connection.fake_cursor.queries[1][0]
+    assert connection.fake_cursor.queries[1][1] == (25, 25)
+    assert "WHERE bill_id IN (%s)" in connection.fake_cursor.queries[2][0]
