@@ -447,6 +447,21 @@ def _load_json_state():
     if not isinstance(state.get("sales"), list):
         raise InvalidStoredDataError("Sales data must be a list")
 
+    product_ids = set()
+    for product in state["products"]:
+        normalized_product, error = validate_product(product)
+        if error:
+            raise InvalidStoredDataError(error)
+        if normalized_product["id"] in product_ids:
+            raise InvalidStoredDataError("Duplicate product ID in product data")
+        product_ids.add(normalized_product["id"])
+
+    for sale in state["sales"]:
+        if not isinstance(sale, dict) or not isinstance(
+            sale.get("items", []), list
+        ):
+            raise InvalidStoredDataError("Invalid sales data record")
+
     return state
 
 
