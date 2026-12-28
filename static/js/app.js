@@ -772,7 +772,6 @@ async function renderBillSummary() {
     billTotal.textContent =
         formatCurrency(cartSubtotal);
 
-    billingMessage.textContent = "";
 
     // Reset discount when cart is empty.
     if (cart.length === 0) {
@@ -1144,8 +1143,12 @@ function generateReceipt(bill) {
 
     receiptSection.hidden = false;
 
+    const prefersReducedMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)"
+    ).matches;
+
     receiptSection.scrollIntoView({
-        behavior: "smooth",
+        behavior: prefersReducedMotion ? "auto" : "smooth",
         block: "nearest"
     });
 
@@ -1393,6 +1396,7 @@ function printReceipt() {
 
                 h2, h3 {
                     text-align: center;
+                    overflow-wrap: anywhere;
                 }
 
                 h2 {
@@ -1403,6 +1407,8 @@ function printReceipt() {
                 p {
                     font-size: 13px;
                     line-height: 1.5;
+                    overflow-wrap: anywhere;
+                    word-break: normal;
                 }
 
                 hr {
