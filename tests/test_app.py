@@ -1069,3 +1069,28 @@ def test_production_login_throttle_fails_closed_without_shared_database(monkeypa
 
     assert response.status_code == 503
     assert response.get_json()["error"] == "Login is temporarily unavailable"
+
+
+# ==========================================
+# MIDNIGHT PAPER — DESIGN FOUNDATION
+# ==========================================
+
+def test_midnight_paper_stylesheet_is_loaded_and_served(client):
+    response = client.get("/")
+    html = response.get_data(as_text=True)
+
+    assert "/static/css/midnight-paper.css" in html
+    stylesheet = client.get("/static/css/midnight-paper.css")
+    assert stylesheet.status_code == 200
+    css = stylesheet.get_data(as_text=True)
+    assert "--background:#17191D" in css
+    assert "--text:#F3EEE3" in css
+
+
+def test_login_uses_midnight_paper_theme(client):
+    with app.test_client() as unauthenticated_client:
+        response = unauthenticated_client.get("/login")
+
+    html = response.get_data(as_text=True)
+    assert 'content="#17191D"' in html
+    assert "/static/css/login.css" in html
