@@ -1138,3 +1138,20 @@ def test_billing_script_exposes_product_stock_and_action_labels(client):
     assert 'stock.classList.add("product-stock--low")' in javascript
     assert 'addButton.setAttribute(' in javascript
     assert 'quantity.setAttribute("aria-label", "Quantity for " + item.name)' in javascript
+
+
+def test_receipt_region_is_announced_accessibly(client):
+    response = client.get("/")
+    html = response.get_data(as_text=True)
+
+    assert 'id="receipt-content" role="status" aria-live="polite" aria-atomic="true"' in html
+
+
+def test_receipt_script_builds_safe_semantic_item_table(client):
+    response = client.get("/static/js/app.js")
+    javascript = response.get_data(as_text=True)
+
+    assert 'table.className = "receipt-items-table"' in javascript
+    assert 'itemName.textContent = item.product_name' in javascript
+    assert 'lineTotal.textContent = formatCurrency(item.line_total)' in javascript
+    assert '.receipt-items-table' in javascript
