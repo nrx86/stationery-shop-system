@@ -128,3 +128,142 @@ def test_list_sales_paginates_and_batches_items(monkeypatch):
     assert "LIMIT %s OFFSET %s" in connection.fake_cursor.queries[1][0]
     assert connection.fake_cursor.queries[1][1] == (25, 25)
     assert "WHERE bill_id IN (%s)" in connection.fake_cursor.queries[2][0]
+
+
+
+def test_request_connection_does_not_execute_schema_ddl(monkeypatch):
+    class FakeConnection:
+        def __init__(self):
+            self.queries = []
+            self.committed = False
+
+        def cursor(self):
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            self.queries.append(query)
+
+        def commit(self):
+            self.committed = True
+
+    connection = FakeConnection()
+    store = PostgresStore("postgresql://unused")
+    monkeypatch.setattr(store, "_connect", lambda: connection)
+
+    result = store._connection()
+
+    assert result is connection
+    assert connection.queries == []
+    assert connection.committed is False
+
+
+def test_migrate_applies_each_pending_version_once(monkeypatch):
+    class FakeCursor:
+        def __init__(self, connection):
+            self.connection = connection
+            self.rows = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            self.connection.queries.append((query, params))
+            if "SELECT version FROM schema_migrations" in query:
+                self.rows = [{"version": 1}]
+            elif "INSERT INTO schema_migrations" in query:
+                self.connection.applied.append(params[0])
+
+        def fetchall(self):
+            return self.rows
+
+    class FakeConnection:
+        def __init__(self):
+            self.queries = []
+            self.applied = []
+            self.committed = False
+            self.closed = False
+            self.rolled_back = False
+
+        def cursor(self):
+            return FakeCursor(self)
+
+        def commit(self):
+            self.committed = True
+
+        def rollback(self):
+            self.rolled_back = True
+
+        def close(self):
+            self.closed = True
+
+    connection = FakeConnection()
+    store = PostgresStore("postgresql://unused")
+    monkeypatch.setattr(store, "_connect", lambda: connection)
+
+    applied = store.migrate()
+
+    assert applied == [2]
+    assert connection.applied == [2]
+    assert connection.committed is True
+    assert connection.closed is True
+    assert connection.rolled_back is False
+    assert any(
+        "pg_advisory_xact_lock" in query
+        for query, _ in connection.queries
+    )
+    assert any(
+        "CREATE TABLE IF NOT EXISTS schema_migrations" in query
+        for query, _ in connection.queries
+    )
+
+
+def test_migration_failure_rolls_back_and_closes_connection(monkeypatch):
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            if "SELECT version FROM schema_migrations" in query:
+                raise RuntimeError("migration read failed")
+
+    class FakeConnection:
+        def __init__(self):
+            self.rolled_back = False
+            self.closed = False
+
+        def cursor(self):
+            return FakeCursor()
+
+        def commit(self):
+            raise AssertionError("failed migration must not commit")
+
+        def rollback(self):
+            self.rolled_back = True
+
+        def close(self):
+            self.closed = True
+
+    connection = FakeConnection()
+    store = PostgresStore("postgresql://unused")
+    monkeypatch.setattr(store, "_connect", lambda: connection)
+
+    import pytest
+    from database import DatabaseError
+
+    with pytest.raises(DatabaseError, match="Unable to apply database migrations"):
+        store.migrate()
+
+    assert connection.rolled_back is True
+    assert connection.closed is True
