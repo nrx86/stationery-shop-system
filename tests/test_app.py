@@ -922,6 +922,7 @@ def test_sales_history_rejects_non_positive_page(client):
 
 def test_login_locks_after_five_failed_attempts(monkeypatch):
     monkeypatch.setattr("app.LOGIN_ATTEMPTS", {})
+    monkeypatch.setattr("app.LOGIN_ATTEMPTS", {})
     monkeypatch.setenv("ADMIN_USERNAME", "admin")
     monkeypatch.setenv(
         "ADMIN_PASSWORD_HASH",
@@ -983,3 +984,23 @@ def test_successful_login_clears_local_failed_attempts(monkeypatch):
 
     assert failed.status_code == 401
     assert success.status_code == 200
+
+
+
+def test_production_login_throttle_fails_closed_without_shared_database(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv(
+        "ADMIN_PASSWORD_HASH",
+        generate_password_hash("test-password")
+    )
+
+    with app.test_client() as unauthenticated_client:
+        response = unauthenticated_client.post(
+            "/login",
+            json={"username": "admin", "password": "wrong-password"}
+        )
+
+    assert response.status_code == 503
+    assert response.get_json()["error"] == "Login is temporarily unavailable"
