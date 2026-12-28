@@ -337,8 +337,9 @@
             </section>
 
             <section class="sales-history-section">
-                <div class="table-wrapper">
-                    <table>
+                <p class="sales-scroll-hint" id="sales-scroll-hint">Swipe horizontally to view all transactions.</p>
+                <div class="table-wrapper sales-table-wrapper" role="region" aria-label="Sales history table" tabindex="0" aria-describedby="sales-scroll-hint">
+                    <table aria-label="Sales history">
                         <thead>
                             <tr>
                                 <th>BILL ID</th>
