@@ -28,6 +28,11 @@
     label{display:block;margin:18px 0 8px;font-size:12px;font-weight:800}
     input{width:100%;padding:14px 15px;border:1px solid #23203f25;border-radius:13px;background:#fffefa;color:var(--ink);font:inherit;transition:border-color .2s,box-shadow .2s}
     input:focus{outline:0;border-color:var(--violet);box-shadow:0 0 0 4px #7865ed20}
+    .password-wrap{position:relative}
+    .password-wrap input{padding-right:54px}
+    .toggle-password{position:absolute;top:50%;right:10px;transform:translateY(-50%);width:38px;height:38px;margin:0;padding:0;display:grid;place-items:center;border:0;border-radius:10px;background:transparent;color:#777487;box-shadow:none;font-size:18px;cursor:pointer}
+    .toggle-password:hover{transform:translateY(-50%);background:#7865ed12;box-shadow:none;color:var(--violet)}
+    .toggle-password:focus-visible{outline:2px solid var(--violet);outline-offset:2px}
     button{width:100%;display:flex;justify-content:space-between;align-items:center;margin-top:26px;padding:15px 18px;border:0;border-radius:999px;background:linear-gradient(110deg,var(--violet),#5d83ec);color:white;font-weight:850;cursor:pointer;box-shadow:0 10px 24px #7865ed30;transition:transform .3s,box-shadow .3s}
     button:hover{transform:translateY(-3px);box-shadow:0 16px 30px #7865ed40}
     button:disabled{opacity:.6;cursor:wait;transform:none}
@@ -59,7 +64,7 @@
         <label for="username">Username</label>
         <input id="username" name="username" autocomplete="username" required>
         <label for="password">Password</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <div class="password-wrap">\n          <input id="password" name="password" type="password" autocomplete="current-password" required>\n          <button class="toggle-password" id="toggle-password" type="button" aria-label="Show password" aria-pressed="false" title="Show password">\n            <span aria-hidden="true">◉</span>\n          </button>\n        </div>
         <p id="login-message" role="alert" aria-live="polite"></p>
         <button id="login-submit" type="submit"><span>Enter workspace</span><span aria-hidden="true">↗</span></button>
       </form>
@@ -67,7 +72,7 @@
     </section>
   </main>
   <script>
-    document.getElementById("login-form").addEventListener("submit", async event => {
+    const passwordInput = document.getElementById("password");\n    const passwordToggle = document.getElementById("toggle-password");\n    passwordToggle.addEventListener("click", () => {\n      const reveal = passwordInput.type === "password";\n      passwordInput.type = reveal ? "text" : "password";\n      passwordToggle.setAttribute("aria-label", reveal ? "Hide password" : "Show password");\n      passwordToggle.setAttribute("aria-pressed", String(reveal));\n      passwordToggle.title = reveal ? "Hide password" : "Show password";\n      passwordToggle.querySelector("span").textContent = reveal ? "◎" : "◉";\n    });\n\n    document.getElementById("login-form").addEventListener("submit", async event => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
       const message = document.getElementById("login-message");
