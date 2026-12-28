@@ -496,3 +496,95 @@ footer p{margin:0}
   }
 }
 
+/* Receipt containment fix — isolate receipt styles from global table/footer rules */
+#receipt-content,
+#receipt-content .receipt-paper,
+#receipt-content .receipt-items {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+#receipt-content .receipt-items-table {
+  display: table;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  table-layout: fixed;
+  border-collapse: collapse;
+  background: transparent;
+  color: #252A31;
+}
+
+#receipt-content .receipt-items-table thead {
+  background: #EAE2D4 !important;
+}
+
+#receipt-content .receipt-items-table th,
+#receipt-content .receipt-items-table td {
+  min-width: 0;
+  padding: 10px 7px;
+  border: 0;
+  border-bottom: 1px solid #D8CCB7;
+  background: transparent !important;
+  color: #252A31 !important;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#receipt-content .receipt-items-table th {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .5px;
+  text-align: left;
+}
+
+#receipt-content .receipt-items-table th:first-child,
+#receipt-content .receipt-items-table td:first-child {
+  width: 42%;
+}
+
+#receipt-content .receipt-items-table .receipt-number {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+}
+
+#receipt-content .receipt-footer {
+  display: block;
+  margin: 24px 0 0;
+  padding: 18px 0 0;
+  border: 0;
+  border-top: 1px dashed #C9B99F;
+  border-radius: 0;
+  background: transparent !important;
+  color: #252A31 !important;
+  box-shadow: none;
+  text-align: center;
+}
+
+#receipt-content .receipt-footer hr {
+  display: none;
+}
+
+#receipt-content .receipt-footer p {
+  margin: 0 0 6px;
+  color: #252A31 !important;
+  background: transparent;
+}
+
+#receipt-content .receipt-footer small {
+  color: #77766F !important;
+  background: transparent;
+}
+
+@media (max-width: 650px) {
+  #receipt-content .receipt-items-table th,
+  #receipt-content .receipt-items-table td {
+    padding: 8px 4px;
+    font-size: 10px;
+  }
+  #receipt-content .receipt-paper {
+    width: 100%;
+  }
+}
+
