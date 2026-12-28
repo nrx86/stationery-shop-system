@@ -588,3 +588,25 @@ footer p{margin:0}
   }
 }
 
+/* Receipt column alignment — keep each numeric value under its own heading */
+#receipt-content .receipt-items-table th:first-child,
+#receipt-content .receipt-items-table td:first-child {
+  width: 42%;
+  text-align: left;
+}
+
+#receipt-content .receipt-items-table th:nth-child(2),
+#receipt-content .receipt-items-table td:nth-child(2) {
+  width: 12%;
+  text-align: center !important;
+  font-variant-numeric: tabular-nums;
+}
+
+#receipt-content .receipt-items-table th:nth-child(3),
+#receipt-content .receipt-items-table td:nth-child(3),
+#receipt-content .receipt-items-table th:nth-child(4),
+#receipt-content .receipt-items-table td:nth-child(4) {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+}
+
