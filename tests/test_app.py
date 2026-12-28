@@ -1094,3 +1094,16 @@ def test_login_uses_midnight_paper_theme(client):
     html = response.get_data(as_text=True)
     assert 'content="#17191D"' in html
     assert "/static/css/login.css" in html
+
+
+def test_login_script_uses_rendered_route_urls(client):
+    with app.test_client() as unauthenticated_client:
+        page = unauthenticated_client.get("/login")
+        script = unauthenticated_client.get("/static/js/login.js")
+
+    html = page.get_data(as_text=True)
+    javascript = script.get_data(as_text=True)
+    assert 'data-login-url="/login"' in html
+    assert 'data-home-url="/"' in html
+    assert "{{ url_for" not in javascript
+    assert "loginForm.dataset.loginUrl" in javascript
