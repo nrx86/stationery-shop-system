@@ -6,8 +6,10 @@ import math
 import os
 import secrets
 import threading
+import tempfile
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
@@ -188,8 +190,10 @@ class InvalidStoredDataError(ValueError):
     """Raised when a persisted JSON record fails server-side validation."""
 
 BASE_DIR = Path(__file__).resolve().parent
-PRODUCTS_FILE = BASE_DIR / "data" / "products.json"
-SALES_FILE = BASE_DIR / "data" / "sales.json"
+PRODUCTS_FILE = BASE_DIR / "data" / "products.json"  # Legacy import source only.
+SALES_FILE = BASE_DIR / "data" / "sales.json"  # Legacy import source only.
+JSON_STATE_FILE = BASE_DIR / "data" / "store.json"
+JSON_STATE_VERSION = 1
 DATABASE_STORE = PostgresStore()
 
 
@@ -245,11 +249,45 @@ def login_required(view):
     return wrapped
 
 
+@contextmanager
+def _json_store_lock():
+    """Serialize JSON data access across threads and separate OS processes."""
+    lock_path = JSON_STATE_FILE.with_suffix(JSON_STATE_FILE.suffix + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with open(lock_path, "a+b") as lock_file:
+        if os.name == "nt":
+            import msvcrt
+
+            lock_file.seek(0, os.SEEK_END)
+            if lock_file.tell() == 0:
+                lock_file.write(b"\\0")
+                lock_file.flush()
+            lock_file.seek(0)
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 def data_locked(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
         with DATA_LOCK:
-            return view(*args, **kwargs)
+            if database_enabled():
+                return view(*args, **kwargs)
+            with _json_store_lock():
+                return view(*args, **kwargs)
 
     return wrapped
 
@@ -338,28 +376,94 @@ def logout():
 # GENERAL HELPERS
 # --------------------------------------------------
 
+def _save_json_state(state):
+    """Persist products and sales as one atomically replaced JSON document."""
+    JSON_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=JSON_STATE_FILE.parent,
+            prefix=f".{JSON_STATE_FILE.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            json.dump(state, temporary_file, indent=4)
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+
+        os.replace(temporary_path, JSON_STATE_FILE)
+
+        if os.name != "nt":
+            directory_fd = os.open(JSON_STATE_FILE.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+    except Exception:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                app.logger.exception("Unable to remove temporary JSON state file")
+        raise
+
+
+def _load_json_state():
+    """Load canonical state, importing legacy split files once when necessary."""
+    if not JSON_STATE_FILE.exists():
+        if not PRODUCTS_FILE.exists():
+            raise FileNotFoundError(PRODUCTS_FILE)
+
+        with open(PRODUCTS_FILE, "r", encoding="utf-8") as file:
+            legacy_products = json.load(file)
+
+        if SALES_FILE.exists():
+            with open(SALES_FILE, "r", encoding="utf-8") as file:
+                legacy_sales = json.load(file)
+        else:
+            legacy_sales = []
+
+        state = {
+            "schema_version": JSON_STATE_VERSION,
+            "products": legacy_products,
+            "sales": legacy_sales,
+        }
+        _save_json_state(state)
+        return state
+
+    with open(JSON_STATE_FILE, "r", encoding="utf-8") as file:
+        state = json.load(file)
+
+    if not isinstance(state, dict):
+        raise InvalidStoredDataError("JSON state must be an object")
+    if state.get("schema_version") != JSON_STATE_VERSION:
+        raise InvalidStoredDataError("Unsupported JSON state version")
+    if not isinstance(state.get("products"), list):
+        raise InvalidStoredDataError("Product data must be a list")
+    if not isinstance(state.get("sales"), list):
+        raise InvalidStoredDataError("Sales data must be a list")
+
+    return state
+
+
 def read_products():
     if database_enabled():
         return DATABASE_STORE.list_products()
 
-    with open(PRODUCTS_FILE, "r", encoding="utf-8") as file:
-        products = json.load(file)
-
-    if not isinstance(products, list):
-        raise InvalidStoredDataError("Product data must be a list")
-
+    products = _load_json_state()["products"]
     normalized_products = []
     product_ids = set()
 
     for product in products:
         normalized_product, error = validate_product(product)
-
         if error:
             raise InvalidStoredDataError(error)
-
         if normalized_product["id"] in product_ids:
-            raise ValueError("Duplicate product ID in product data")
-
+            raise InvalidStoredDataError("Duplicate product ID in product data")
         product_ids.add(normalized_product["id"])
         normalized_products.append(normalized_product)
 
@@ -367,40 +471,28 @@ def read_products():
 
 
 def save_products(products):
-    temporary_file = PRODUCTS_FILE.with_suffix(".tmp")
-
-    with open(temporary_file, "w", encoding="utf-8") as file:
-        json.dump(products, file, indent=4)
-
-    temporary_file.replace(PRODUCTS_FILE)
+    state = _load_json_state()
+    state["products"] = products
+    _save_json_state(state)
 
 
 def read_sales():
     if database_enabled():
         return DATABASE_STORE.list_sales()
 
-    with open(SALES_FILE, "r", encoding="utf-8") as file:
-        sales = json.load(file)
-
-    if not isinstance(sales, list):
-        raise InvalidStoredDataError("Sales data must be a list")
-
+    sales = _load_json_state()["sales"]
     for sale in sales:
         if not isinstance(sale, dict) or not isinstance(
             sale.get("items", []), list
         ):
             raise InvalidStoredDataError("Invalid sales data record")
-
     return sales
 
 
 def save_sales(sales):
-    temporary_file = SALES_FILE.with_suffix(".tmp")
-
-    with open(temporary_file, "w", encoding="utf-8") as file:
-        json.dump(sales, file, indent=4)
-
-    temporary_file.replace(SALES_FILE)
+    state = _load_json_state()
+    state["sales"] = sales
+    _save_json_state(state)
 
 
 def validate_product(data):
@@ -513,6 +605,7 @@ def home():
 
 @app.route("/api/products", methods=["GET"])
 @login_required
+@data_locked
 def get_products():
     try:
         if database_enabled():
@@ -547,6 +640,7 @@ def get_products():
 
 @app.route("/api/sales", methods=["GET"])
 @login_required
+@data_locked
 def get_sales():
     try:
         try:
@@ -599,6 +693,7 @@ def get_sales():
 
 @app.route("/api/dashboard", methods=["GET"])
 @login_required
+@data_locked
 def get_dashboard():
     try:
         if database_enabled():
@@ -679,6 +774,7 @@ def get_dashboard():
 
 @app.route("/api/billing/calculate", methods=["POST"])
 @login_required
+@data_locked
 def calculate_bill():
     data = request.get_json(silent=True)
 
@@ -868,8 +964,9 @@ def checkout():
             return jsonify({"error": str(error)}), 400
 
     try:
-        products = read_products()
-        sales = read_sales()
+        state = _load_json_state()
+        products = state["products"]
+        sales = state["sales"]
 
         for existing_sale in sales:
             if existing_sale.get("idempotency_key") == idempotency_key:
@@ -1018,34 +1115,11 @@ def checkout():
                 checkout_item["quantity"]
             )
 
-        # Keep original file contents for rollback.
-        original_products = read_products()
-        original_sales = list(sales)
-
-        # Save the transaction first.
+        # Persist the sale and all stock deductions in one atomic replacement.
         sales.append(sale_record)
-
-        try:
-            save_sales(sales)
-        except OSError:
-            return jsonify({
-                "error": "Unable to save transaction. Sale was not completed."
-            }), 500
-
-        # Save inventory. If it fails, restore the sales records.
-        try:
-            save_products(products)
-        except OSError:
-            try:
-                save_sales(original_sales)
-            except OSError:
-                app.logger.exception(
-                    "CRITICAL: Unable to roll back the saved sales record."
-                )
-
-            return jsonify({
-                "error": "Unable to update inventory. Please verify sales and stock records."
-            }), 500
+        state["products"] = products
+        state["sales"] = sales
+        _save_json_state(state)
 
         return jsonify({
             "message": "Bill finalized successfully",
