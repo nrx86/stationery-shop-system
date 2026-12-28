@@ -1117,3 +1117,24 @@ def test_inventory_table_exposes_accessible_status_and_field_limits(client):
     assert 'aria-live="polite"' in html
     assert 'maxlength="64"' in html
     assert 'maxlength="120"' in html
+
+
+def test_billing_workspace_has_accessible_live_regions(client):
+    response = client.get("/")
+    html = response.get_data(as_text=True)
+
+    assert 'role="search"' in html
+    assert 'aria-controls="billing-product-list"' in html
+    assert 'id="billing-results-count" class="billing-results-count" role="status"' in html
+    assert 'aria-label="Current order items" aria-live="polite"' in html
+    assert 'id="bill-total" aria-live="polite"' in html
+
+
+def test_billing_script_exposes_product_stock_and_action_labels(client):
+    response = client.get("/static/js/app.js")
+    javascript = response.get_data(as_text=True)
+
+    assert 'productCard.setAttribute("role", "listitem")' in javascript
+    assert 'stock.classList.add("product-stock--low")' in javascript
+    assert 'addButton.setAttribute(' in javascript
+    assert 'quantity.setAttribute("aria-label", "Quantity for " + item.name)' in javascript
