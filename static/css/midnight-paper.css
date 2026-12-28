@@ -1,0 +1,158 @@
+/* Midnight Paper — shared visual foundation. Loaded after style.css for phased rollout. */
+:root {
+  color-scheme: dark;
+  --background:#17191D; --surface:#20242B; --surface-raised:#252A31; --surface-inset:#1B1F25;
+  --text:#F3EEE3; --secondary:#A7A59F; --border:rgba(243,238,227,.13);
+  --accent:#B58B5A; --success:#6D927C; --danger:#D98670;
+  --heading-font:Georgia,"Times New Roman",serif; --body-font:Arial,Helvetica,sans-serif;
+  --radius-sm:5px; --radius-md:9px; --shadow-soft:0 10px 28px rgba(0,0,0,.2);
+  --mp-focus:0 0 0 3px rgba(181,139,90,.3);
+}
+*{box-sizing:border-box}
+html{min-width:320px;background:var(--background)}
+body{
+  min-height:100vh;margin:0;background-color:var(--background);
+  background-image:linear-gradient(rgba(181,139,90,.045) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(181,139,90,.045) 1px,transparent 1px),
+    radial-gradient(ellipse at 50% -20%,rgba(181,139,90,.09),transparent 58%);
+  background-size:32px 32px,32px 32px,auto;background-position:-1px -1px,-1px -1px,center top;
+  color:var(--text);font:14px/1.6 var(--body-font)
+}
+body,button,input,select,textarea{font-family:var(--body-font)}
+button,input,select,textarea{font-size:inherit}
+button{color:inherit}
+a{color:var(--accent)}
+[hidden],.tab-panel[hidden],.product-form-section[hidden],.receipt-section[hidden]{display:none!important}
+.topbar{
+  min-height:72px;padding:0 clamp(20px,7vw,104px);background:rgba(23,25,29,.94);
+  border-bottom:1px solid var(--border);color:var(--text);box-shadow:0 5px 22px rgba(0,0,0,.12)
+}
+.brand{color:var(--text);gap:13px}
+.brand-mark{border:1px solid rgba(181,139,90,.8);border-radius:var(--radius-sm);background:var(--surface-raised);color:var(--accent)}
+.system-label,.date-label{color:var(--secondary);font-size:10px;font-weight:700;letter-spacing:1.5px}
+.main-navigation{gap:clamp(18px,3vw,34px);padding:0 clamp(20px,7vw,104px);background:rgba(27,31,37,.92);border-bottom:1px solid var(--border)}
+.nav-tab{min-height:52px;padding:14px 3px;color:var(--secondary)}
+.nav-tab:hover,.nav-tab.active{color:var(--text)}
+.nav-tab.active::after{height:2px;background:var(--accent)}
+.nav-tab:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.container{width:min(100% - 40px,1240px);margin:clamp(34px,5vw,58px) auto 72px;padding:0}
+.page-heading{align-items:flex-end;margin-bottom:30px}
+.eyebrow{color:var(--accent);font-size:10px;font-weight:700;letter-spacing:1.8px}
+h1,h2,h3,.receipt-section-heading{color:var(--text);font-family:var(--heading-font);font-weight:500}
+h1{font-size:clamp(32px,4vw,44px);line-height:1.12;letter-spacing:-.8px}
+h2{font-size:23px;line-height:1.25}
+.subtitle,.section-heading p,.billing-product-card p,.billing-product-card small,.cart-item p,.payment-hint,footer{color:var(--secondary)}
+.subtitle{margin-top:9px}
+.dashboard-grid{gap:14px}
+.dashboard-card,.inventory-section,.product-form-section,.billing-products,.billing-cart,.sales-history-section,.receipt-section{
+  color:var(--text);background:rgba(32,36,43,.96);border:1px solid var(--border);
+  border-radius:var(--radius-md);box-shadow:var(--shadow-soft)
+}
+.dashboard-card{min-height:112px;padding:20px 22px;gap:9px}
+.dashboard-card span{color:var(--secondary)}
+.dashboard-card strong{color:var(--text);font-family:var(--heading-font)}
+.section-heading{padding:22px 24px;background:transparent}
+.section-heading h2{color:var(--text)}
+.inventory-section,.sales-history-section{overflow:hidden}
+.table-wrapper{border-top:1px solid var(--border)}
+table{color:var(--text)}
+thead{background:var(--surface-raised)}
+th,td{border-color:var(--border)}
+th{color:var(--secondary);font-size:10px;letter-spacing:.9px}
+td{color:var(--text)}
+tbody tr{background:transparent}
+tbody tr:nth-child(even){background:rgba(255,255,255,.018)}
+tbody tr:hover{background:rgba(181,139,90,.055)}
+#product-count{color:var(--secondary)}
+.primary-btn,.secondary-btn,.edit-btn,.delete-btn,.add-to-cart-btn,.cart-controls button{
+  min-height:40px;border-radius:var(--radius-sm);font-family:var(--body-font);font-weight:700;
+  transition:background-color 160ms ease,border-color 160ms ease,color 160ms ease,transform 160ms ease
+}
+.primary-btn,.add-to-cart-btn{border:1px solid var(--accent);background:var(--accent);color:#17191D}
+.primary-btn:hover:not(:disabled),.add-to-cart-btn:hover:not(:disabled){border-color:#C79D6C;background:#C79D6C}
+.secondary-btn{border:1px solid rgba(243,238,227,.22);background:var(--surface-raised);color:var(--text)}
+.secondary-btn:hover:not(:disabled){background:#303640;border-color:rgba(243,238,227,.36)}
+.edit-btn{border:1px solid rgba(109,146,124,.6);background:transparent;color:#A7C6B0}
+.edit-btn:hover{background:rgba(109,146,124,.13)}
+.delete-btn{border:1px solid rgba(217,134,112,.55);background:transparent;color:#E6A18F}
+.delete-btn:hover{background:rgba(217,134,112,.12)}
+.primary-btn:disabled,.secondary-btn:disabled,.add-to-cart-btn:disabled,.cart-controls button:disabled{opacity:.48;cursor:not-allowed}
+.product-form-section{margin-top:26px;padding:24px}
+.form-group label,.billing-search label,.discount-section label,.payment-section label{color:var(--text);font-weight:600}
+.form-group input,.billing-search input,.discount-section input,.discount-section select,.payment-section select,input,select,textarea{
+  min-height:42px;border:1px solid rgba(243,238,227,.2);border-radius:var(--radius-sm);
+  background:var(--surface-inset);color:var(--text);font-family:var(--body-font)
+}
+.form-group input,.billing-search input,.discount-section input,.discount-section select,.payment-section select{padding:10px 12px}
+input::placeholder,textarea::placeholder{color:#85847F;opacity:1}
+select option{background:var(--surface-raised);color:var(--text)}
+.form-group input:focus,.billing-search input:focus,.discount-section input:focus,.discount-section select:focus,.payment-section select:focus{
+  border-color:var(--accent);outline:none;box-shadow:var(--mp-focus)
+}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{
+  outline:2px solid var(--accent);outline-offset:3px;box-shadow:none
+}
+.form-message.error,#billing-message:not(:empty){border-left-color:var(--danger);background:rgba(217,134,112,.1);color:#F0B4A4}
+.form-message.success{border-left-color:var(--success);background:rgba(109,146,124,.12);color:#B4D1BC}
+#form-message:empty,#billing-message:empty,#sales-message:empty,#dashboard-message:empty{display:none}
+.billing-workspace{gap:18px}
+.billing-products,.billing-cart{min-width:0;overflow:hidden}
+.billing-search{padding:0 24px 20px}
+#billing-product-list{padding:0 24px 22px}
+.billing-product-card{margin:0 0 10px;padding:16px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-raised);color:var(--text)}
+.billing-product-card h3,.cart-item h4{color:var(--text)}
+.billing-product-card .product-id,.billing-product-card small{color:var(--secondary)}
+.add-to-cart-btn{padding:8px 13px}
+.billing-cart{padding-bottom:20px}
+#billing-cart-items{padding:0 24px}
+.cart-item{padding:14px 0;border-bottom:1px solid var(--border);color:var(--text)}
+.cart-item h4{margin:0 0 3px}
+.cart-controls{gap:8px}
+.cart-controls button{min-width:38px;border:1px solid var(--border);background:var(--surface-raised);color:var(--text)}
+.cart-controls button:hover:not(:disabled){background:#343B45}
+.cart-controls span{color:var(--text)}
+#billing-cart-items>p{color:var(--secondary)}
+.bill-summary{margin:20px 20px 0;padding:18px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-inset)}
+.bill-summary h3{color:var(--text)}
+.summary-row{color:var(--secondary);border-color:var(--border)}
+.summary-row strong{color:var(--text)}
+.total-row{border-top:1px solid var(--border)}
+.total-row strong{color:var(--accent)}
+.discount-section,.payment-section{color:var(--text)}
+.payment-hint{font-size:12px}
+#finalize-bill-btn{width:100%;margin-top:12px}
+#receipt-content{padding:24px;border:1px dashed rgba(181,139,90,.55);border-radius:var(--radius-sm);background:var(--surface-inset);color:var(--text)}
+#receipt-content h2,#receipt-content h3,#receipt-content p{color:var(--text)}
+#receipt-content hr{border-color:var(--border)}
+.receipt-section{padding:22px}
+.receipt-section-heading{margin-bottom:16px}
+#receipt-section .secondary-btn{margin-top:14px}
+.sales-pagination{display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:18px 22px;color:var(--secondary)}
+footer{padding:24px clamp(20px,7vw,104px);border-top:1px solid var(--border);background:rgba(23,25,29,.9);text-align:center}
+footer p{margin:0}
+@media(max-width:900px){.container{width:min(100% - 32px,1240px)}.billing-workspace{grid-template-columns:minmax(0,1fr)}.billing-cart{position:static}}
+@media(max-width:650px){
+ .topbar{min-height:64px;padding:0 16px}.topbar-actions{gap:8px}
+ .main-navigation{gap:22px;padding:0 16px;overflow-x:auto}.nav-tab{flex:0 0 auto}
+ .container{width:calc(100% - 28px);margin:30px auto 48px}
+ .page-heading{align-items:flex-start;margin-bottom:24px}.section-heading{padding:19px 18px}
+ .inventory-actions{align-items:flex-start;flex-direction:row;flex-wrap:wrap}
+ .product-form-section{padding:18px}#product-form{grid-template-columns:minmax(0,1fr)}
+ .billing-search{padding:0 18px 18px}#billing-product-list{padding:0 18px 18px}
+ #billing-cart-items{padding:0 18px}.bill-summary{margin:18px 14px 0;padding:15px}
+ .sales-pagination{justify-content:space-between;padding:16px}th,td{padding:13px 12px}
+}
+@media(max-width:420px){
+ .dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .dashboard-card{min-height:100px;padding:15px}.dashboard-card strong{font-size:23px}
+ .topbar .brand{gap:8px;font-size:13px}.topbar-actions .secondary-btn{min-height:36px;padding:6px 9px}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
+@media print{
+ :root{color-scheme:light}body{background:#fff!important;color:#111!important}
+ .topbar,.main-navigation,footer,.page-heading,#receipt-section .secondary-btn{display:none!important}
+ #receipt-content{border:0;background:#fff!important;color:#111!important;box-shadow:none}
+ #receipt-content h2,#receipt-content h3,#receipt-content p{color:#111!important}
+}
