@@ -1107,3 +1107,13 @@ def test_login_script_uses_rendered_route_urls(client):
     assert 'data-home-url="/"' in html
     assert "{{ url_for" not in javascript
     assert "loginForm.dataset.loginUrl" in javascript
+
+
+def test_inventory_table_exposes_accessible_status_and_field_limits(client):
+    response = client.get("/")
+    html = response.get_data(as_text=True)
+
+    assert 'aria-label="Product inventory"' in html
+    assert 'aria-live="polite"' in html
+    assert 'maxlength="64"' in html
+    assert 'maxlength="120"' in html
