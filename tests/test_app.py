@@ -921,6 +921,7 @@ def test_sales_history_rejects_non_positive_page(client):
 # ==========================================
 
 def test_login_locks_after_five_failed_attempts(monkeypatch):
+    monkeypatch.setattr("app.LOGIN_ATTEMPTS", {})
     monkeypatch.setenv("ADMIN_USERNAME", "admin")
     monkeypatch.setenv(
         "ADMIN_PASSWORD_HASH",
@@ -945,6 +946,7 @@ def test_login_locks_after_five_failed_attempts(monkeypatch):
 
 
 def test_login_throttle_cannot_be_bypassed_by_changing_submitted_username(monkeypatch):
+    monkeypatch.setattr("app.LOGIN_ATTEMPTS", {})
     monkeypatch.setenv("ADMIN_USERNAME", "admin")
     monkeypatch.setenv(
         "ADMIN_PASSWORD_HASH",
@@ -962,6 +964,7 @@ def test_login_throttle_cannot_be_bypassed_by_changing_submitted_username(monkey
 
 
 def test_successful_login_clears_local_failed_attempts(monkeypatch):
+    monkeypatch.setattr("app.LOGIN_ATTEMPTS", {})
     monkeypatch.setenv("ADMIN_USERNAME", "admin")
     monkeypatch.setenv(
         "ADMIN_PASSWORD_HASH",
