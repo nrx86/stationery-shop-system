@@ -310,3 +310,17 @@ footer p{margin:0}
 @media print{
  #receipt-content .receipt-paper{max-width:none;border:0;border-radius:0;background:#fff;box-shadow:none}
 }
+
+
+/* Phase 4 — Sales history and receipt actions */
+.sales-scroll-hint{display:none;margin:0;padding:0 18px 10px;color:var(--secondary);font-size:11px}
+.sales-table-wrapper:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.sales-history-section table{min-width:760px}
+.sales-history-section td:first-child{color:#D6B78D;font-family:Consolas,"Courier New",monospace;font-size:12px}
+.sales-history-section td:nth-child(5){font-weight:700;font-variant-numeric:tabular-nums}
+.sales-history-section .secondary-btn{min-height:36px;padding:7px 11px;font-size:12px}
+.sales-pagination span{font-size:12px;font-variant-numeric:tabular-nums}
+@media(max-width:650px){
+ .sales-scroll-hint{display:block}
+ .sales-table-wrapper{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:var(--accent) var(--surface-inset)}
+}
