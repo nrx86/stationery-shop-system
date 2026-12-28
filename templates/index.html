@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token }}">
 
-    <title>Stationery Shop | Management System</title>
+    <title>Stationery Shop | Shop Desk</title>
 
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
@@ -20,7 +20,7 @@
         </div>
 
         <div class="topbar-actions">
-            <span class="system-label">SHOP MANAGEMENT SYSTEM</span>
+            <span class="system-label">STAFF WORKSPACE</span>
             <button type="button" id="logout-btn" class="secondary-btn">Log out</button>
         </div>
     </header>
@@ -50,31 +50,6 @@
     </nav>
 
     <main class="container">
-
-    <section class="playground-hero" aria-labelledby="playground-title">
-        <div class="hero-copy">
-            <p class="hero-kicker"><span class="live-dot" aria-hidden="true"></span> YOUR CREATIVE SUPPLY STATION</p>
-            <h1 id="playground-title">Make room for<br><span>bright ideas.</span></h1>
-            <p class="hero-description">A little order for all the brilliant things you make.</p>
-            <div class="hero-actions">
-                <button type="button" class="hero-cta" id="hero-inventory-btn">Explore inventory <span aria-hidden="true">↗</span></button>
-                <span class="hero-note">PAPER · PENS · POSSIBILITIES</span>
-            </div>
-        </div>
-        <div class="hero-art" aria-hidden="true">
-            <div class="art-orbit orbit-one"></div>
-            <div class="art-orbit orbit-two"></div>
-            <div class="paper-sheet sheet-back"><span></span><span></span><span></span></div>
-            <div class="paper-sheet sheet-front"><i class="sheet-spark">✳</i><b>IDEAS<br>LIVE HERE.</b><small>MAKE SOMETHING GOOD</small></div>
-            <div class="pencil-shape"><i></i></div>
-            <div class="tape-shape"></div>
-            <div class="art-sticker sticker-star">✳</div>
-            <div class="art-sticker sticker-smile">☺</div>
-            <div class="art-caption">A FRESH PAGE<br>EVERY DAY</div>
-        </div>
-        <div class="hero-bottomline"><span>01 / THE DAILY DESK</span><span>STOCKED FOR CURIOSITY</span><span class="hero-scroll">SCROLL TO EXPLORE ↓</span></div>
-    </section>
-
 
         <!-- DASHBOARD WORKSPACE -->
 
@@ -387,7 +362,6 @@
         <p>Stationery Shop Management System</p>
     </footer>
 
-    <script src="{{ url_for('static', filename='js/playground.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
 
 </body>
