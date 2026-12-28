@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#17191D">
+  <title>My Account | Stationery Shop</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/customer.css') }}">
+</head>
+<body>
+  <header class="store-header">
+    <a class="store-brand" href="{{ url_for('storefront') }}"><span class="brand-mark">S.</span> Stationery Shop</a>
+    <nav><a href="{{ url_for('storefront') }}">Store</a><a href="{{ url_for('customer_account') }}">My account</a></nav>
+  </header>
+  <main class="account-main">
+    <p class="eyebrow">CUSTOMER ACCOUNT</p>
+    <h1>Hello, {{ customer.name }}.</h1>
+    <p class="account-email">{{ customer.email }}</p>
+    <section class="account-panel">
+      <h2>Your account is ready.</h2>
+      <p>You can use this same email and password the next time you visit.</p>
+      <p class="store-note">Order placement and order history will be added in a later release.</p>
+      <a class="primary-link" href="{{ url_for('storefront') }}">Browse the store</a>
+      <form method="post" action="{{ url_for('customer_logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="text-button" type="submit">Sign out</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

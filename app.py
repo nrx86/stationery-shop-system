@@ -24,7 +24,7 @@ from flask import (
     session,
     url_for,
 )
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from database import (
     DatabaseConflictError,
@@ -83,7 +83,14 @@ def add_security_headers(response):
     )
     response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
 
-    if request.path == url_for("login"):
+    if request.path in {
+        url_for("login"),
+        url_for("customer_login"),
+        url_for("customer_register"),
+        url_for("customer_account"),
+        url_for("storefront"),
+        url_for("home"),
+    }:
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; "
@@ -193,6 +200,7 @@ BASE_DIR = Path(__file__).resolve().parent
 PRODUCTS_FILE = BASE_DIR / "data" / "products.json"  # Legacy import source only.
 SALES_FILE = BASE_DIR / "data" / "sales.json"  # Legacy import source only.
 JSON_STATE_FILE = BASE_DIR / "data" / "store.json"
+CUSTOMERS_FILE = BASE_DIR / "data" / "customers.json"
 JSON_STATE_VERSION = 1
 DATABASE_STORE = PostgresStore()
 
@@ -223,7 +231,25 @@ def current_csrf_token():
 
 
 def is_authenticated():
-    return session.get("authenticated") is True
+    return session.get("authenticated") is True and session.get("role", "admin") == "admin"
+
+
+def is_customer_authenticated():
+    return isinstance(session.get("customer_id"), str) and session.get("role") == "customer"
+
+
+def customer_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not is_customer_authenticated():
+            return redirect(url_for("customer_login", next=request.path))
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            expected = session.get("csrf_token")
+            provided = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token")
+            if not expected or not secrets.compare_digest(expected, provided or ""):
+                return jsonify({"error": "Invalid CSRF token"}), 403
+        return view(*args, **kwargs)
+    return wrapped
 
 
 def login_required(view):
@@ -357,6 +383,7 @@ def login():
 
     session.clear()
     session["authenticated"] = True
+    session["role"] = "admin"
     session["csrf_token"] = secrets.token_urlsafe(32)
 
     if request.is_json:
@@ -604,11 +631,301 @@ def calculate_discount(subtotal, discount_type, discount_value):
     return discount_value, discount_amount, total
 
 
+
+
+# --------------------------------------------------
+# CUSTOMER ACCOUNTS AND PUBLIC STOREFRONT
+# --------------------------------------------------
+
+def _customer_login_throttle_key(email):
+    identifier = f"customer-login:{email.casefold()}:{request.remote_addr or 'unknown'}"
+    secret = app.config["SECRET_KEY"]
+    if isinstance(secret, str):
+        secret = secret.encode("utf-8")
+    return hmac.new(secret, identifier.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _customer_registration_throttle_key():
+    identifier = f"customer-register:{request.remote_addr or 'unknown'}"
+    secret = app.config["SECRET_KEY"]
+    if isinstance(secret, str):
+        secret = secret.encode("utf-8")
+    return hmac.new(secret, identifier.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _load_local_customers():
+    if not CUSTOMERS_FILE.exists():
+        return []
+    with open(CUSTOMERS_FILE, "r", encoding="utf-8") as file:
+        customers = json.load(file)
+    if not isinstance(customers, list):
+        raise InvalidStoredDataError("Customer data must be a list")
+    return customers
+
+
+def _save_local_customers(customers):
+    CUSTOMERS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=CUSTOMERS_FILE.parent,
+            prefix=".customers.", suffix=".tmp", delete=False
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            json.dump(customers, temporary_file, indent=2)
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+        os.replace(temporary_path, CUSTOMERS_FILE)
+    except Exception:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        raise
+
+
+def _create_customer(name, email, password):
+    customer = {
+        "id": str(uuid.uuid4()),
+        "name": name,
+        "email": email,
+        "password_hash": generate_password_hash(password, method="scrypt"),
+    }
+    if database_enabled():
+        DATABASE_STORE.create_customer(customer)
+        return {key: customer[key] for key in ("id", "name", "email")}
+    if _is_production_environment():
+        raise DatabaseError("Customer accounts require DATABASE_URL in production")
+    customers = _load_local_customers()
+    if any(item.get("email") == email for item in customers):
+        raise DatabaseConflictError("An account with this email already exists")
+    customers.append(customer)
+    _save_local_customers(customers)
+    return {key: customer[key] for key in ("id", "name", "email")}
+
+
+def _find_customer_by_email(email):
+    if database_enabled():
+        return DATABASE_STORE.get_customer_by_email(email)
+    if _is_production_environment():
+        raise DatabaseError("Customer accounts require DATABASE_URL in production")
+    return next(
+        (item for item in _load_local_customers() if item.get("email") == email),
+        None
+    )
+
+
+def _find_customer_by_id(customer_id):
+    if database_enabled():
+        return DATABASE_STORE.get_customer_by_id(customer_id)
+    if _is_production_environment():
+        raise DatabaseError("Customer accounts require DATABASE_URL in production")
+    customer = next(
+        (item for item in _load_local_customers() if item.get("id") == customer_id),
+        None
+    )
+    if customer is None:
+        return None
+    return {key: customer.get(key) for key in ("id", "name", "email")}
+
+
+@app.route("/")
+@data_locked
+def storefront():
+    try:
+        products = read_products()
+    except (DatabaseError, OSError, ValueError, json.JSONDecodeError):
+        app.logger.exception("Unable to load public product catalogue")
+        products = []
+    return render_template("storefront.html", products=products)
+
+
+@app.route("/shop")
+def shop():
+    return redirect(url_for("storefront"))
+
+
+@app.route("/account/register", methods=["GET", "POST"])
+@data_locked
+def customer_register():
+    if is_customer_authenticated():
+        return redirect(url_for("customer_account"))
+    if request.method == "GET":
+        return render_template("customer_auth.html", mode="register")
+    if not secrets.compare_digest(
+        session.get("csrf_token", ""), request.form.get("csrf_token", "")
+    ):
+        return render_template(
+            "customer_auth.html", mode="register",
+            error="Your form expired. Please try again."
+        ), 400
+
+    registration_key = _customer_registration_throttle_key()
+    try:
+        throttle = _login_throttle_status(registration_key)
+        if throttle and throttle["attempts"] >= LOGIN_ATTEMPT_LIMIT:
+            return render_template(
+                "customer_auth.html", mode="register",
+                error="Too many registration attempts. Please wait before trying again."
+            ), 429
+    except DatabaseError:
+        app.logger.exception("Customer registration throttle storage unavailable")
+        return render_template(
+            "customer_auth.html", mode="register",
+            error="Registration is temporarily unavailable. Please try again."
+        ), 503
+
+    name = request.form.get("name", "").strip()
+    email = request.form.get("email", "").strip().casefold()
+    password = request.form.get("password", "")
+    confirm = request.form.get("confirm_password", "")
+
+    if not name or len(name) > 100:
+        error = "Enter your name (up to 100 characters)."
+    elif len(email) > 254 or "@" not in email or email.startswith("@") or email.endswith("@"):
+        error = "Enter a valid email address."
+    elif len(password) < 10:
+        error = "Choose a password with at least 10 characters."
+    elif len(password) > 256:
+        error = "Password must be 256 characters or fewer."
+    elif password != confirm:
+        error = "The passwords do not match."
+    else:
+        error = None
+
+    if error:
+        return render_template("customer_auth.html", mode="register", error=error), 400
+
+    try:
+        _record_login_failure(registration_key)
+        customer = _create_customer(name, email, password)
+    except DatabaseConflictError:
+        return render_template(
+            "customer_auth.html", mode="register",
+            error="An account with that email already exists. Try signing in."
+        ), 409
+    except (DatabaseError, OSError, ValueError):
+        app.logger.exception("Customer registration failed")
+        return render_template(
+            "customer_auth.html", mode="register",
+            error="We couldn't create your account right now. Please try again later."
+        ), 503
+
+    session.clear()
+    session["role"] = "customer"
+    session["customer_id"] = customer["id"]
+    session["customer_name"] = customer["name"]
+    session["csrf_token"] = secrets.token_urlsafe(32)
+    return redirect(url_for("customer_account"))
+
+
+@app.route("/account/login", methods=["GET", "POST"])
+@data_locked
+def customer_login():
+    if is_customer_authenticated():
+        return redirect(url_for("customer_account"))
+    if request.method == "GET":
+        return render_template("customer_auth.html", mode="login")
+    if not secrets.compare_digest(
+        session.get("csrf_token", ""), request.form.get("csrf_token", "")
+    ):
+        return render_template(
+            "customer_auth.html", mode="login",
+            error="Your form expired. Please try again."
+        ), 400
+
+    email = request.form.get("email", "").strip().casefold()
+    password = request.form.get("password", "")
+    throttle_key = _customer_login_throttle_key(email)
+
+    try:
+        throttle = _login_throttle_status(throttle_key)
+        if throttle and throttle["attempts"] >= LOGIN_ATTEMPT_LIMIT:
+            return render_template(
+                "customer_auth.html", mode="login",
+                error="Too many attempts. Please wait before trying again."
+            ), 429
+        customer = _find_customer_by_email(email) if len(email) <= 254 else None
+        valid = bool(
+            customer
+            and isinstance(password, str)
+            and check_password_hash(customer.get("password_hash", ""), password)
+        )
+        if not valid:
+            failure = _record_login_failure(throttle_key)
+            if failure["attempts"] >= LOGIN_ATTEMPT_LIMIT:
+                return render_template(
+                    "customer_auth.html", mode="login",
+                    error="Too many attempts. Please wait before trying again."
+                ), 429
+            return render_template(
+                "customer_auth.html", mode="login",
+                error="Email or password is incorrect."
+            ), 401
+        _clear_login_failures(throttle_key)
+    except DatabaseError:
+        app.logger.exception("Customer authentication storage unavailable")
+        return render_template(
+            "customer_auth.html", mode="login",
+            error="Sign-in is temporarily unavailable. Please try again."
+        ), 503
+
+    session.clear()
+    session["role"] = "customer"
+    session["customer_id"] = customer["id"]
+    session["customer_name"] = customer["name"]
+    session["csrf_token"] = secrets.token_urlsafe(32)
+    return redirect(url_for("customer_account"))
+
+
+@app.route("/account")
+@customer_required
+def customer_account():
+    try:
+        customer = _find_customer_by_id(session["customer_id"])
+    except DatabaseError:
+        app.logger.exception("Customer account lookup failed")
+        return "Customer account is temporarily unavailable.", 503
+    if customer is None:
+        session.clear()
+        return redirect(url_for("customer_login"))
+    return render_template(
+        "customer_account.html",
+        customer={
+            "name": customer["name"],
+            "email": customer["email"],
+        }
+    )
+
+
+@app.route("/account/logout", methods=["POST"])
+@customer_required
+def customer_logout():
+    session.clear()
+    return redirect(url_for("storefront"))
+
+
+@app.route("/api/storefront/products", methods=["GET"])
+@data_locked
+def storefront_products():
+    try:
+        return jsonify([
+            {
+                "id": product["id"],
+                "name": product["name"],
+                "price": product["price"],
+                "available": product["quantity"] > 0,
+            }
+            for product in read_products()
+        ]), 200
+    except (DatabaseError, OSError, ValueError, json.JSONDecodeError):
+        app.logger.exception("Public product catalogue read failed")
+        return jsonify({"error": "Product catalogue is temporarily unavailable"}), 503
+
+
 # --------------------------------------------------
 # HOME ROUTE
 # --------------------------------------------------
 
-@app.route("/")
+@app.route("/admin")
 @login_required
 def home():
     return render_template("index.html")

@@ -38,6 +38,12 @@ def test_homepage(client):
     response = client.get("/")
 
     assert response.status_code == 200
+    assert b"Browse stationery" in response.data
+
+
+def test_admin_workspace_is_separate(client):
+    response = client.get("/admin")
+    assert response.status_code == 200
     assert b"Product Inventory" in response.data
 
 
@@ -1076,7 +1082,7 @@ def test_production_login_throttle_fails_closed_without_shared_database(monkeypa
 # ==========================================
 
 def test_midnight_paper_stylesheet_is_loaded_and_served(client):
-    response = client.get("/")
+    response = client.get("/admin")
     html = response.get_data(as_text=True)
 
     assert "/static/css/midnight-paper.css" in html
@@ -1104,13 +1110,13 @@ def test_login_script_uses_rendered_route_urls(client):
     html = page.get_data(as_text=True)
     javascript = script.get_data(as_text=True)
     assert 'data-login-url="/login"' in html
-    assert 'data-home-url="/"' in html
+    assert 'data-home-url="/admin"' in html
     assert "{{ url_for" not in javascript
     assert "loginForm.dataset.loginUrl" in javascript
 
 
 def test_inventory_table_exposes_accessible_status_and_field_limits(client):
-    response = client.get("/")
+    response = client.get("/admin")
     html = response.get_data(as_text=True)
 
     assert 'aria-label="Product inventory"' in html
@@ -1120,7 +1126,7 @@ def test_inventory_table_exposes_accessible_status_and_field_limits(client):
 
 
 def test_billing_workspace_has_accessible_live_regions(client):
-    response = client.get("/")
+    response = client.get("/admin")
     html = response.get_data(as_text=True)
 
     assert 'role="search"' in html
@@ -1141,7 +1147,7 @@ def test_billing_script_exposes_product_stock_and_action_labels(client):
 
 
 def test_receipt_region_is_announced_accessibly(client):
-    response = client.get("/")
+    response = client.get("/admin")
     html = response.get_data(as_text=True)
 
     assert 'id="receipt-content" role="status" aria-live="polite" aria-atomic="true"' in html
@@ -1158,7 +1164,7 @@ def test_receipt_script_builds_safe_semantic_item_table(client):
 
 
 def test_sales_history_table_is_keyboard_scrollable_and_labelled(client):
-    response = client.get("/")
+    response = client.get("/admin")
     html = response.get_data(as_text=True)
 
     assert 'aria-label="Sales history table"' in html
@@ -1174,3 +1180,124 @@ def test_login_submit_label_is_centered():
 
     assert "#login-submit{" in css
     assert "text-align:center" in css
+
+
+def test_customer_registration_creates_persistent_local_account(client, tmp_path, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "CUSTOMERS_FILE", tmp_path / "customers.json")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setenv("APP_ENV", "development")
+
+    customer = app_module.app.test_client()
+    page = customer.get("/account/register")
+    assert page.status_code == 200
+    with customer.session_transaction() as session:
+        csrf = session["csrf_token"]
+
+    response = customer.post("/account/register", data={
+        "csrf_token": csrf,
+        "name": "Aarav",
+        "email": "Aarav@example.com",
+        "password": "correct-horse-battery",
+        "confirm_password": "correct-horse-battery",
+    })
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/account")
+    with customer.session_transaction() as session:
+        assert session["role"] == "customer"
+        assert session["customer_name"] == "Aarav"
+        assert "authenticated" not in session
+
+    account = customer.get("/account")
+    assert account.status_code == 200
+    assert b"Aarav" in account.data
+    assert b"aarav@example.com" in account.data
+
+    stored = json.loads((tmp_path / "customers.json").read_text(encoding="utf-8"))
+    assert len(stored) == 1
+    assert stored[0]["email"] == "aarav@example.com"
+    assert stored[0]["password_hash"] != "correct-horse-battery"
+
+
+def test_customer_can_sign_in_again_with_same_password(client, tmp_path, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "CUSTOMERS_FILE", tmp_path / "customers.json")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setenv("APP_ENV", "development")
+    app_module._save_local_customers([{
+        "id": "customer-1",
+        "name": "Aarav",
+        "email": "aarav@example.com",
+        "password_hash": generate_password_hash("correct-horse-battery", method="scrypt"),
+    }])
+
+    customer = app_module.app.test_client()
+    page = customer.get("/account/login")
+    assert page.status_code == 200
+    with customer.session_transaction() as session:
+        csrf = session["csrf_token"]
+    response = customer.post("/account/login", data={
+        "csrf_token": csrf,
+        "email": "AARAV@example.com",
+        "password": "correct-horse-battery",
+    })
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/account")
+
+
+def test_customer_session_cannot_access_admin_workspace_or_apis(client, tmp_path, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "CUSTOMERS_FILE", tmp_path / "customers.json")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setenv("APP_ENV", "development")
+    app_module._save_local_customers([{
+        "id": "customer-2",
+        "name": "Visitor",
+        "email": "visitor@example.com",
+        "password_hash": generate_password_hash("correct-horse-battery", method="scrypt"),
+    }])
+
+    customer = app_module.app.test_client()
+    page = customer.get("/account/login")
+    with customer.session_transaction() as session:
+        csrf = session["csrf_token"]
+    customer.post("/account/login", data={
+        "csrf_token": csrf,
+        "email": "visitor@example.com",
+        "password": "correct-horse-battery",
+    })
+
+    admin_page = customer.get("/admin")
+    assert admin_page.status_code == 302
+    assert admin_page.headers["Location"].endswith("/login")
+    api_response = customer.get("/api/products")
+    assert api_response.status_code == 401
+
+
+def test_customer_registration_rejects_short_password(client, tmp_path, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "CUSTOMERS_FILE", tmp_path / "customers.json")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setenv("APP_ENV", "development")
+
+    customer = app_module.app.test_client()
+    customer.get("/account/register")
+    with customer.session_transaction() as session:
+        csrf = session["csrf_token"]
+    response = customer.post("/account/register", data={
+        "csrf_token": csrf,
+        "name": "Aarav",
+        "email": "aarav@example.com",
+        "password": "short",
+        "confirm_password": "short",
+    })
+    assert response.status_code == 400
+    assert b"at least 10 characters" in response.data.lower()

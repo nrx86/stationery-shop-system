@@ -72,6 +72,19 @@ MIGRATIONS = (
     window_started_at TIMESTAMPTZ NOT NULL
 );""",
     ),
+    (
+        3,
+        "Persistent customer accounts",
+        """CREATE TABLE IF NOT EXISTS customer_accounts (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL CHECK (char_length(name) BETWEEN 1 AND 100),
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS customer_accounts_created_at_idx
+    ON customer_accounts (created_at DESC);""",
+    ),
 )
 
 MIGRATION_LOCK_ID = 731948205
@@ -505,6 +518,65 @@ class PostgresStore:
             }
         finally:
             connection.close()
+
+
+
+    def create_customer(self, customer):
+        connection = self._connection()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO customer_accounts (id, name, email, password_hash)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    (customer["id"], customer["name"], customer["email"], customer["password_hash"])
+                )
+            connection.commit()
+        except Exception as error:
+            connection.rollback()
+            if error.__class__.__name__ == "UniqueViolation":
+                raise DatabaseConflictError("An account with this email already exists") from error
+            raise DatabaseError("Unable to create customer account") from error
+        finally:
+            connection.close()
+
+    def get_customer_by_email(self, email):
+        connection = self._connection()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, name, email, password_hash
+                    FROM customer_accounts
+                    WHERE email = %s
+                    """,
+                    (email,)
+                )
+                return cursor.fetchone()
+        except Exception as error:
+            raise DatabaseError("Unable to find customer account") from error
+        finally:
+            connection.close()
+
+    def get_customer_by_id(self, customer_id):
+        connection = self._connection()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, name, email
+                    FROM customer_accounts
+                    WHERE id = %s
+                    """,
+                    (customer_id,)
+                )
+                return cursor.fetchone()
+        except Exception as error:
+            raise DatabaseError("Unable to find customer account") from error
+        finally:
+            connection.close()
+
 
     def checkout(self, data, idempotency_key, calculate_discount):
         items = data.get("items")

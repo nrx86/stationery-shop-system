@@ -15,3 +15,7 @@ __pycache__/
 data/store.json
 data/store.json.lock
 data/.store.json.*.tmp
+
+# Local customer account data (never commit)
+data/customers.json
+data/.customers.*.tmp

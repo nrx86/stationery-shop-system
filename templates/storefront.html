@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#17191D">
+  <title>Stationery Shop | Store</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/customer.css') }}">
+</head>
+<body>
+  <header class="store-header">
+    <a class="store-brand" href="{{ url_for('storefront') }}"><span class="brand-mark">S.</span> Stationery Shop</a>
+    <nav aria-label="Customer navigation">
+      <a href="#catalogue">Catalogue</a>
+      {% if session.get('role') == 'customer' %}
+        <a href="{{ url_for('customer_account') }}">My account</a>
+      {% else %}
+        <a href="{{ url_for('customer_login') }}">Sign in</a>
+        <a class="nav-cta" href="{{ url_for('customer_register') }}">Create account</a>
+      {% endif %}
+    </nav>
+  </header>
+  <main class="store-main">
+    <section class="store-hero">
+      <p class="eyebrow">THE EVERYDAY ESSENTIALS</p>
+      <h1>Good ideas<br><em>start on paper.</em></h1>
+      <p>Explore the stationery essentials available at our shop.</p>
+      <a class="primary-link" href="#catalogue">Explore the catalogue</a>
+    </section>
+    <section id="catalogue" class="catalogue">
+      <div class="section-heading">
+        <div><p class="eyebrow">OUR COLLECTION</p><h2>Browse stationery</h2></div>
+        <span>{{ products|length }} items</span>
+      </div>
+      {% if products %}
+      <div class="product-grid">
+        {% for product in products %}
+        <article class="product-card">
+          <div class="product-art" aria-hidden="true"><span>{{ loop.index|string }}</span></div>
+          <div class="product-info">
+            <p class="product-id">{{ product.id }}</p>
+            <h3>{{ product.name }}</h3>
+            <div class="product-bottom">
+              <strong>₹{{ '%.2f'|format(product.price) }}</strong>
+              {% if product.quantity > 0 %}<span class="stock available">Available</span>{% else %}<span class="stock unavailable">Out of stock</span>{% endif %}
+            </div>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="empty-state">The catalogue is temporarily unavailable. Please check back shortly.</p>
+      {% endif %}
+      <p class="store-note">This is the public catalogue preview. Online ordering and payment are not available yet.</p>
+    </section>
+  </main>
+  <footer class="store-footer"><span>Stationery Shop</span><a href="{{ url_for('login') }}">Administrator access</a></footer>
+</body>
+</html>

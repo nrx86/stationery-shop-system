@@ -1,8 +1,9 @@
 # Stationery Shop Billing & Inventory System
 
-A Flask-based web application for managing the day-to-day operations of a stationery shop. The current release provides a private administrator workspace for product inventory, billing, sales history, and shop performance.
+A Flask-based stationery shop application with a public product catalogue and customer accounts alongside a separate private administrator workspace for inventory, billing, sales history, and shop performance.
 
 **Live application:** [stationerydesk.vercel.app](https://stationerydesk.vercel.app/)  
+**Customer storefront:** Open the homepage to browse the public catalogue, create a customer account, or sign in. Administrator sign-in is available at `/login` and the private workspace at `/admin`.  
 **Repository:** [nrx86/stationery-shop-system](https://github.com/nrx86/stationery-shop-system)
 
 ---
@@ -14,6 +15,15 @@ The project brings essential shop operations into one workspace. An administrato
 The application is built with a lightweight Flask backend and a responsive browser-based interface. Local development uses JSON persistence, while the deployed production environment uses PostgreSQL.
 
 ## Current features
+
+### Public customer experience
+
+- Public homepage with a read-only product catalogue and availability labels.
+- Customer registration with email, name, and a password chosen by the customer.
+- Persistent customer sign-in using the same email and password on future visits.
+- Customer and administrator sessions are separate; customer accounts cannot access administrative pages or APIs.
+- Passwords are stored as Werkzeug scrypt hashes, never as plaintext.
+- Online ordering, payment, order history, and email-based password recovery are not implemented yet.
 
 ### Administrator workspace
 
@@ -62,7 +72,7 @@ The application supports two storage modes:
 - **Local development:** When `DATABASE_URL` is not set, products and sales are stored together in `data/store.json`. Writes use a temporary file and atomic replacement, with a cross-process file lock. The older `products.json` and `sales.json` files are treated as one-time import sources when the canonical store file is first created.
 - **Production:** When `DATABASE_URL` is set, product, sale, checkout, dashboard, and sales-history operations use PostgreSQL. Checkout and stock deductions are handled transactionally.
 
-Database schema changes are versioned and applied explicitly. Normal application startup and requests do not run schema migrations automatically.
+Database schema changes are versioned and applied explicitly. Normal application startup and requests do not run schema migrations automatically. Migration 3 adds persistent customer accounts; run `python database.py migrate` before deploying this release.
 
 > The local JSON store is intended for development on a shared local filesystem. Production deployments should use PostgreSQL rather than JSON files across independent serverless instances.
 
@@ -71,6 +81,8 @@ Database schema changes are versioned and applied explicitly. Normal application
 The project includes several application-level safeguards:
 
 - Administrator credentials are configured through environment variables; only a Werkzeug password hash is stored in the deployment configuration.
+- Customer passwords are stored as scrypt password hashes in PostgreSQL in production; local development uses a separate JSON customer store.
+- Customer registration and sign-in use persistent request throttling. Customer sessions cannot access administrator routes or APIs.
 - Session cookies use HTTP-only and SameSite settings, with secure cookies enabled for HTTPS deployments.
 - CSRF tokens protect authenticated state-changing requests.
 - Failed administrator sign-in attempts are rate-limited. Production uses PostgreSQL-backed shared throttling.
