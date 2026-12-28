@@ -1,5 +1,8 @@
+
 import json
 import math
+import uuid
+from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
@@ -9,12 +12,12 @@ app = Flask(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent
 PRODUCTS_FILE = BASE_DIR / "data" / "products.json"
+SALES_FILE = BASE_DIR / "data" / "sales.json"
 
 
-@app.route("/")
-def home():
-    return render_template("index.html")
-
+# --------------------------------------------------
+# GENERAL HELPERS
+# --------------------------------------------------
 
 def read_products():
     with open(PRODUCTS_FILE, "r", encoding="utf-8") as file:
@@ -33,6 +36,25 @@ def save_products(products):
         json.dump(products, file, indent=4)
 
     temporary_file.replace(PRODUCTS_FILE)
+
+
+def read_sales():
+    with open(SALES_FILE, "r", encoding="utf-8") as file:
+        sales = json.load(file)
+
+    if not isinstance(sales, list):
+        raise ValueError("Sales data must be a list")
+
+    return sales
+
+
+def save_sales(sales):
+    temporary_file = SALES_FILE.with_suffix(".tmp")
+
+    with open(temporary_file, "w", encoding="utf-8") as file:
+        json.dump(sales, file, indent=4)
+
+    temporary_file.replace(SALES_FILE)
 
 
 def validate_product(data):
@@ -72,6 +94,57 @@ def validate_product(data):
     return product, None
 
 
+def calculate_discount(subtotal, discount_type, discount_value):
+    if discount_type not in ("percentage", "fixed"):
+        raise ValueError("Invalid discount type")
+
+    if isinstance(discount_value, bool) or not isinstance(
+        discount_value, (int, float)
+    ):
+        raise ValueError("Invalid discount value")
+
+    discount_value = Decimal(str(discount_value))
+
+    if not discount_value.is_finite() or discount_value < 0:
+        raise ValueError("Invalid discount value")
+
+    if discount_type == "percentage" and discount_value > 100:
+        raise ValueError("Percentage discount cannot exceed 100")
+
+    if discount_type == "percentage":
+        discount_amount = subtotal * discount_value / Decimal("100")
+    else:
+        discount_amount = discount_value
+
+    discount_amount = discount_amount.quantize(
+        Decimal("0.01"),
+        rounding=ROUND_HALF_UP
+    )
+
+    if discount_amount > subtotal:
+        raise ValueError("Discount cannot exceed the subtotal")
+
+    total = (subtotal - discount_amount).quantize(
+        Decimal("0.01"),
+        rounding=ROUND_HALF_UP
+    )
+
+    return discount_value, discount_amount, total
+
+
+# --------------------------------------------------
+# HOME ROUTE
+# --------------------------------------------------
+
+@app.route("/")
+def home():
+    return render_template("index.html")
+
+
+# --------------------------------------------------
+# PRODUCT LIST API
+# --------------------------------------------------
+
 @app.route("/api/products", methods=["GET"])
 def get_products():
     try:
@@ -79,14 +152,24 @@ def get_products():
         return jsonify(products), 200
 
     except FileNotFoundError:
-        return jsonify({"error": "Product data file not found"}), 404
+        return jsonify({
+            "error": "Product data file not found"
+        }), 404
 
     except (json.JSONDecodeError, ValueError):
-        return jsonify({"error": "Invalid product data"}), 500
+        return jsonify({
+            "error": "Invalid product data"
+        }), 500
 
     except OSError:
-        return jsonify({"error": "Unable to access product data"}), 500
+        return jsonify({
+            "error": "Unable to access product data"
+        }), 500
 
+
+# --------------------------------------------------
+# BILL CALCULATION API
+# --------------------------------------------------
 
 @app.route("/api/billing/calculate", methods=["POST"])
 def calculate_bill():
@@ -96,10 +179,15 @@ def calculate_bill():
         return jsonify({"error": "Invalid billing data"}), 400
 
     items = data.get("items")
-    discount = data.get("discount", {"type": "percentage", "value": 0})
+    discount = data.get(
+        "discount",
+        {"type": "percentage", "value": 0}
+    )
 
     if not isinstance(items, list) or not items:
-        return jsonify({"error": "At least one cart item is required"}), 400
+        return jsonify({
+            "error": "At least one cart item is required"
+        }), 400
 
     if not isinstance(discount, dict):
         return jsonify({"error": "Invalid discount data"}), 400
@@ -107,26 +195,9 @@ def calculate_bill():
     discount_type = discount.get("type")
     discount_value = discount.get("value")
 
-    if discount_type not in ("percentage", "fixed"):
-        return jsonify({"error": "Discount type must be percentage or fixed"}), 400
-
-    if isinstance(discount_value, bool) or not isinstance(
-        discount_value, (int, float)
-    ):
-        return jsonify({"error": "Discount value must be a valid number"}), 400
-
     try:
-        discount_value = Decimal(str(discount_value))
-
-        if not discount_value.is_finite() or discount_value < 0:
-            raise InvalidOperation
-
-        if discount_type == "percentage" and discount_value > 100:
-            return jsonify({
-                "error": "Percentage discount cannot exceed 100"
-            }), 400
-
         products = read_products()
+
         product_lookup = {
             product["id"]: product for product in products
         }
@@ -168,35 +239,27 @@ def calculate_bill():
 
             try:
                 price = Decimal(str(product["price"]))
-
             except (InvalidOperation, ValueError, TypeError):
-                return jsonify({"error": "Invalid product price"}), 500
+                return jsonify({
+                    "error": "Invalid product price"
+                }), 500
 
             if not price.is_finite() or price < 0:
-                return jsonify({"error": "Invalid product price"}), 500
+                return jsonify({
+                    "error": "Invalid product price"
+                }), 500
 
             subtotal += price * quantity
 
         subtotal = subtotal.quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
+            Decimal("0.01"),
+            rounding=ROUND_HALF_UP
         )
 
-        if discount_type == "percentage":
-            discount_amount = subtotal * discount_value / Decimal("100")
-        else:
-            discount_amount = discount_value
-
-        discount_amount = discount_amount.quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
-
-        if discount_amount > subtotal:
-            return jsonify({
-                "error": "Discount cannot exceed the subtotal"
-            }), 400
-
-        total = (subtotal - discount_amount).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
+        discount_value, discount_amount, total = calculate_discount(
+            subtotal,
+            discount_type,
+            discount_value
         )
 
         return jsonify({
@@ -207,18 +270,28 @@ def calculate_bill():
             "total": str(total)
         }), 200
 
-    except InvalidOperation:
-        return jsonify({"error": "Invalid billing values"}), 400
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
 
     except FileNotFoundError:
-        return jsonify({"error": "Product data file not found"}), 404
+        return jsonify({
+            "error": "Product data file not found"
+        }), 404
 
-    except (json.JSONDecodeError, KeyError, ValueError):
-        return jsonify({"error": "Invalid product data"}), 500
+    except (json.JSONDecodeError, KeyError):
+        return jsonify({
+            "error": "Invalid product data"
+        }), 500
 
     except OSError:
-        return jsonify({"error": "Unable to access product data"}), 500
+        return jsonify({
+            "error": "Unable to access product data"
+        }), 500
 
+
+# --------------------------------------------------
+# CHECKOUT API
+# --------------------------------------------------
 
 @app.route("/api/billing/checkout", methods=["POST"])
 def checkout():
@@ -232,9 +305,17 @@ def checkout():
         "discount",
         {"type": "percentage", "value": 0}
     )
+    payment_method = data.get("payment_method")
+
+    if payment_method not in ("Cash", "UPI"):
+        return jsonify({
+            "error": "Payment method must be Cash or UPI"
+        }), 400
 
     if not isinstance(items, list) or not items:
-        return jsonify({"error": "At least one cart item is required"}), 400
+        return jsonify({
+            "error": "At least one cart item is required"
+        }), 400
 
     if not isinstance(discount, dict):
         return jsonify({"error": "Invalid discount data"}), 400
@@ -242,30 +323,9 @@ def checkout():
     discount_type = discount.get("type")
     discount_value = discount.get("value")
 
-    if discount_type not in ("percentage", "fixed"):
-        return jsonify({
-            "error": "Discount type must be percentage or fixed"
-        }), 400
-
-    if isinstance(discount_value, bool) or not isinstance(
-        discount_value, (int, float)
-    ):
-        return jsonify({
-            "error": "Discount value must be a valid number"
-        }), 400
-
     try:
-        discount_value = Decimal(str(discount_value))
-
-        if not discount_value.is_finite() or discount_value < 0:
-            raise InvalidOperation
-
-        if discount_type == "percentage" and discount_value > 100:
-            return jsonify({
-                "error": "Percentage discount cannot exceed 100"
-            }), 400
-
         products = read_products()
+        sales = read_sales()
 
         product_lookup = {
             product["id"]: product for product in products
@@ -275,7 +335,7 @@ def checkout():
         seen_ids = set()
         checkout_items = []
 
-        # Validate every item before changing inventory.
+        # Validate all cart items before changing stock.
         for item in items:
             if not isinstance(item, dict):
                 return jsonify({"error": "Invalid cart item"}), 400
@@ -326,79 +386,146 @@ def checkout():
 
             try:
                 price = Decimal(str(product["price"]))
-
             except (InvalidOperation, ValueError, TypeError):
-                return jsonify({"error": "Invalid product price"}), 500
+                return jsonify({
+                    "error": "Invalid product price"
+                }), 500
 
             if not price.is_finite() or price < 0:
-                return jsonify({"error": "Invalid product price"}), 500
+                return jsonify({
+                    "error": "Invalid product price"
+                }), 500
 
             subtotal += price * quantity
 
             checkout_items.append({
                 "product": product,
-                "quantity": quantity
+                "quantity": quantity,
+                "price": price
             })
 
+        # Calculate final bill.
         subtotal = subtotal.quantize(
             Decimal("0.01"),
             rounding=ROUND_HALF_UP
         )
 
-        if discount_type == "percentage":
-            discount_amount = subtotal * discount_value / Decimal("100")
-        else:
-            discount_amount = discount_value
-
-        discount_amount = discount_amount.quantize(
-            Decimal("0.01"),
-            rounding=ROUND_HALF_UP
+        discount_value, discount_amount, total = calculate_discount(
+            subtotal,
+            discount_type,
+            discount_value
         )
 
-        if discount_amount > subtotal:
-            return jsonify({
-                "error": "Discount cannot exceed the subtotal"
-            }), 400
+        # Create unique bill ID and timestamp.
+        bill_id = f"BILL-{uuid.uuid4().hex[:10].upper()}"
 
-        total = (subtotal - discount_amount).quantize(
-            Decimal("0.01"),
-            rounding=ROUND_HALF_UP
+        timestamp = datetime.now().astimezone().isoformat(
+            timespec="seconds"
         )
 
-        # All validation passed. Now deduct stock.
+        # Create an item snapshot for the receipt.
+        sale_items = []
+
         for checkout_item in checkout_items:
-            checkout_item["product"]["quantity"] -= (
-                checkout_item["quantity"]
+            product = checkout_item["product"]
+            quantity = checkout_item["quantity"]
+            price = checkout_item["price"]
+
+            line_total = (price * quantity).quantize(
+                Decimal("0.01"),
+                rounding=ROUND_HALF_UP
             )
 
-        # Persist the updated inventory.
-        save_products(products)
+            sale_items.append({
+                "product_id": product["id"],
+                "product_name": product["name"],
+                "unit_price": str(price.quantize(
+                    Decimal("0.01"),
+                    rounding=ROUND_HALF_UP
+                )),
+                "quantity": quantity,
+                "line_total": str(line_total)
+            })
 
-        return jsonify({
-            "message": "Bill finalized successfully",
+        sale_record = {
+            "bill_id": bill_id,
+            "timestamp": timestamp,
+            "payment_method": payment_method,
+            "items": sale_items,
             "subtotal": str(subtotal),
             "discount_type": discount_type,
             "discount_value": str(discount_value),
             "discount_amount": str(discount_amount),
             "total": str(total)
+        }
+
+        # Prepare updated inventory.
+        for checkout_item in checkout_items:
+            checkout_item["product"]["quantity"] -= (
+                checkout_item["quantity"]
+            )
+
+        # Keep original file contents for rollback.
+        original_products = read_products()
+        original_sales = list(sales)
+
+        # Save the transaction first.
+        sales.append(sale_record)
+
+        try:
+            save_sales(sales)
+        except OSError:
+            return jsonify({
+                "error": "Unable to save transaction. Sale was not completed."
+            }), 500
+
+        # Save inventory. If it fails, restore the sales records.
+        try:
+            save_products(products)
+        except OSError:
+            try:
+                save_sales(original_sales)
+            except OSError:
+                app.logger.exception(
+                    "CRITICAL: Unable to roll back the saved sales record."
+                )
+
+            return jsonify({
+                "error": "Unable to update inventory. Please verify sales and stock records."
+            }), 500
+
+        return jsonify({
+            "message": "Bill finalized successfully",
+            "bill": sale_record
         }), 200
 
-    except InvalidOperation:
-        return jsonify({"error": "Invalid billing values"}), 400
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
 
     except FileNotFoundError:
-        return jsonify({"error": "Product data file not found"}), 404
+        return jsonify({
+            "error": "Required product or sales data file not found"
+        }), 404
 
-    except (json.JSONDecodeError, KeyError, ValueError):
-        return jsonify({"error": "Invalid product data"}), 500
+    except (json.JSONDecodeError, KeyError):
+        return jsonify({
+            "error": "Invalid product or sales data"
+        }), 500
 
     except OSError:
-        return jsonify({"error": "Unable to access product data"}), 500
+        return jsonify({
+            "error": "Unable to access billing data"
+        }), 500
 
+
+# --------------------------------------------------
+# ADD PRODUCT API
+# --------------------------------------------------
 
 @app.route("/api/products", methods=["POST"])
 def add_product():
     data = request.get_json(silent=True)
+
     product, error = validate_product(data)
 
     if error:
@@ -409,7 +536,9 @@ def add_product():
 
         for existing_product in products:
             if existing_product["id"] == product["id"]:
-                return jsonify({"error": "Product ID already exists"}), 409
+                return jsonify({
+                    "error": "Product ID already exists"
+                }), 409
 
         products.append(product)
         save_products(products)
@@ -420,14 +549,24 @@ def add_product():
         }), 201
 
     except FileNotFoundError:
-        return jsonify({"error": "Product data file not found"}), 404
+        return jsonify({
+            "error": "Product data file not found"
+        }), 404
 
     except (json.JSONDecodeError, ValueError):
-        return jsonify({"error": "Invalid product data"}), 500
+        return jsonify({
+            "error": "Invalid product data"
+        }), 500
 
     except OSError:
-        return jsonify({"error": "Unable to access product data"}), 500
+        return jsonify({
+            "error": "Unable to access product data"
+        }), 500
 
+
+# --------------------------------------------------
+# UPDATE PRODUCT API
+# --------------------------------------------------
 
 @app.route("/api/products/<product_id>", methods=["PUT"])
 def update_product(product_id):
@@ -464,14 +603,24 @@ def update_product(product_id):
         return jsonify({"error": "Product not found"}), 404
 
     except FileNotFoundError:
-        return jsonify({"error": "Product data file not found"}), 404
+        return jsonify({
+            "error": "Product data file not found"
+        }), 404
 
     except (json.JSONDecodeError, ValueError):
-        return jsonify({"error": "Invalid product data"}), 500
+        return jsonify({
+            "error": "Invalid product data"
+        }), 500
 
     except OSError:
-        return jsonify({"error": "Unable to access product data"}), 500
+        return jsonify({
+            "error": "Unable to access product data"
+        }), 500
 
+
+# --------------------------------------------------
+# DELETE PRODUCT API
+# --------------------------------------------------
 
 @app.route("/api/products/<product_id>", methods=["DELETE"])
 def delete_product(product_id):
@@ -491,14 +640,24 @@ def delete_product(product_id):
         return jsonify({"error": "Product not found"}), 404
 
     except FileNotFoundError:
-        return jsonify({"error": "Product data file not found"}), 404
+        return jsonify({
+            "error": "Product data file not found"
+        }), 404
 
     except (json.JSONDecodeError, ValueError):
-        return jsonify({"error": "Invalid product data"}), 500
+        return jsonify({
+            "error": "Invalid product data"
+        }), 500
 
     except OSError:
-        return jsonify({"error": "Unable to access product data"}), 500
+        return jsonify({
+            "error": "Unable to access product data"
+        }), 500
 
+
+# --------------------------------------------------
+# APPLICATION STARTUP
+# --------------------------------------------------
 
 if __name__ == "__main__":
     app.run(debug=True)

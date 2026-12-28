@@ -234,16 +234,39 @@
                             <strong id="bill-total">₹0.00</strong>
                         </div>
 
+                        <div class="payment-section">
+                            <label for="payment-method">Payment Method</label>
+
+                            <select id="payment-method" name="payment_method">
+                                <option value="Cash">Cash</option>
+                                <option value="UPI">UPI</option>
+                            </select>
+
+                            <p class="payment-hint">
+                                Select the method received from the customer.
+                            </p>
+                        </div>
+
+
                         <p id="billing-message" role="status" aria-live="polite"></p>
 
                         <button type="button" id="finalize-bill-btn" class="primary-btn" disabled>
                             Finalize Bill
                         </button>
-                    </div>
+                </div>
+
+                <div id="receipt-section" class="receipt-section" hidden>
+                    <div id="receipt-content"></div>
+
+                    <button type="button" id="print-receipt-btn" class="secondary-btn">
+                        Print Receipt
+                    </button>
+                </div>
 
                 </div>
 
-            </section>
+                </section>
+
 
         </section>
 

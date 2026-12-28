@@ -732,3 +732,216 @@ footer {
         align-items: flex-start;
     }
 }
+
+/* ==========================================
+   PR #6 — PAYMENT METHOD
+========================================== */
+
+.payment-section {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    margin: 18px 24px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    background: var(--background);
+}
+
+.payment-section label {
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.payment-section select {
+    width: 100%;
+    min-height: 42px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    background: #ffffff;
+    color: var(--text);
+    font-family: var(--body-font);
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.payment-section select:focus-visible {
+    outline: 2px solid #263b32;
+    outline-offset: 2px;
+    border-color: #263b32;
+}
+
+.payment-hint {
+    margin: 0;
+    color: var(--secondary);
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+
+/* ==========================================
+   PR #6 — RECEIPT SECTION
+========================================== */
+
+.receipt-section {
+    margin: 20px 24px 24px;
+    padding: 22px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+}
+
+.receipt-section[hidden] {
+    display: none;
+}
+
+#receipt-content {
+    max-width: 100%;
+    padding: 22px;
+    border: 1px solid var(--border);
+    background: #ffffff;
+}
+
+#receipt-content h2 {
+    margin: 0 0 5px;
+    color: var(--text);
+    font-family: var(--heading-font);
+    font-size: 25px;
+    font-weight: 500;
+    text-align: center;
+    letter-spacing: 0.5px;
+}
+
+#receipt-content h3 {
+    margin: 20px 0 12px;
+    color: var(--text);
+    font-family: var(--body-font);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+#receipt-content p {
+    margin: 9px 0;
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.7;
+    overflow-wrap: anywhere;
+}
+
+#receipt-content hr {
+    margin: 16px 0;
+    border: none;
+    border-top: 1px dashed #cfcfcf;
+}
+
+#receipt-content h3:last-of-type {
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 17px;
+    text-align: right;
+}
+
+
+/* ==========================================
+   PR #6 — PRINT RECEIPT BUTTON
+========================================== */
+
+#receipt-section .secondary-btn {
+    width: 100%;
+    margin-top: 16px;
+    min-height: 42px;
+    background: #263b32;
+    border-color: #263b32;
+    color: #ffffff;
+}
+
+#receipt-section .secondary-btn:hover {
+    background: #192b23;
+    border-color: #192b23;
+}
+
+#receipt-section .secondary-btn:focus-visible {
+    outline: 2px solid #263b32;
+    outline-offset: 3px;
+}
+
+
+/* ==========================================
+   PR #6 — BILLING INTERACTION REFINEMENTS
+========================================== */
+
+.cart-controls button:disabled,
+.add-to-cart-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.cart-controls button:disabled:hover,
+.add-to-cart-btn:disabled:hover {
+    background: #ffffff;
+}
+
+.add-to-cart-btn:disabled {
+    background: #777777;
+    border-color: #777777;
+    color: #ffffff;
+}
+
+#billing-message {
+    padding: 0;
+    overflow-wrap: anywhere;
+}
+
+#billing-message:not(:empty) {
+    padding: 10px 12px;
+    border-left: 3px solid #b42318;
+    background: #fff5f4;
+}
+
+
+/* ==========================================
+   PR #6 — RESPONSIVE BILLING
+========================================== */
+
+@media (max-width: 750px) {
+
+    .payment-section {
+        margin: 16px;
+    }
+
+    .receipt-section {
+        margin: 16px;
+        padding: 14px;
+    }
+
+    #receipt-content {
+        padding: 16px;
+    }
+
+}
+
+@media (max-width: 420px) {
+
+    .billing-product-card,
+    .cart-item {
+        align-items: flex-start;
+        gap: 12px;
+    }
+
+    .cart-controls {
+        gap: 7px;
+    }
+
+    .receipt-section {
+        padding: 10px;
+    }
+
+    #receipt-content {
+        padding: 12px;
+    }
+
+    #receipt-content h2 {
+        font-size: 21px;
+    }
+
+}
