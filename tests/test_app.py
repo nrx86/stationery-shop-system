@@ -812,3 +812,42 @@ def test_product_rejects_out_of_bounds_fields(client, tmp_path, monkeypatch, fie
     response = client.post("/api/products", json=product)
 
     assert response.status_code == 400
+
+
+# ==========================================
+# RESPONSE SECURITY HEADERS AND LOGIN CSP
+# ==========================================
+
+def test_security_headers_are_present(client):
+    response = client.get("/login")
+
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert response.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+    assert "camera=()" in response.headers["Permissions-Policy"]
+    assert response.headers["Cross-Origin-Opener-Policy"] == "same-origin"
+
+
+def test_login_uses_restrictive_content_security_policy(client):
+    response = client.get("/login")
+    policy = response.headers["Content-Security-Policy"]
+
+    assert "script-src 'self'" in policy
+    assert "style-src 'self'" in policy
+    assert "frame-ancestors 'none'" in policy
+    assert "'unsafe-inline'" not in policy
+
+
+def test_login_assets_are_external_and_local(client):
+    response = client.get("/login")
+    html = response.get_data(as_text=True)
+
+    assert "/static/css/login.css" in html
+    assert "/static/js/login.js" in html
+    assert "<style>" not in html
+    assert "<script>" not in html
+
+
+def test_login_assets_are_served(client):
+    assert client.get("/static/css/login.css").status_code == 200
+    assert client.get("/static/js/login.js").status_code == 200
