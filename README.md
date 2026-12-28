@@ -96,6 +96,22 @@ DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
 When `DATABASE_URL` is absent, the application uses the local JSON files for
 development. When it is present, products, sales, checkout transactions,
 dashboard summaries and sales history use PostgreSQL tables and transactions.
+Schema changes are applied only through the explicit, versioned migration
+command; normal application requests never execute schema DDL.
+
+After setting `DATABASE_URL`, run this once for the target database before
+starting or deploying the application:
+
+```bash
+python database.py migrate
+```
+
+The migration command uses a PostgreSQL advisory lock, records applied
+versions in `schema_migrations`, and is safe to re-run. It does not import
+JSON records. Review and back up the target database before applying schema
+changes. Do not run this command against production until the migration has
+been reviewed and separately approved.
+
 The application does not automatically import, overwrite or migrate the
 existing JSON data files. A separately reviewed migration is required before
 using existing local records in production.
