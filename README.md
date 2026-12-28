@@ -1,73 +1,119 @@
 # Stationery Shop Billing & Inventory System
 
-A Python-based stationery shop management system built using Flask, HTML, CSS and JavaScript.
+A Flask-based web application for managing the day-to-day operations of a stationery shop. The current release provides a private administrator workspace for product inventory, billing, sales history, and shop performance.
 
-The main aim of this project is to make product management, billing and inventory tracking easier for a stationery shop.
+**Live application:** [stationerydesk.vercel.app](https://stationerydesk.vercel.app/)  
+**Repository:** [nrx86/stationery-shop-system](https://github.com/nrx86/stationery-shop-system)
 
-## Current Progress
+---
 
-### Completed
+## Overview
 
-- Created the Flask application.
-- Added product data using JSON.
-- Created an API to fetch product details.
-- Designed the product inventory page.
-- Connected the frontend with the backend using JavaScript Fetch API.
-- Displayed product names, prices and available stock.
-- Added automated tests using pytest.
+The project brings essential shop operations into one workspace. An administrator can maintain the product catalogue, monitor stock, prepare bills, record completed sales, and review shop activity.
 
-### Upcoming Features
+The application is built with a lightweight Flask backend and a responsive browser-based interface. Local development uses JSON persistence, while the deployed production environment uses PostgreSQL.
 
-- Add and manage products.
-- Customer billing system.
-- Automatic bill calculation.
-- Discount based on purchase amount.
-- Stock validation before purchase.
-- Automatic stock updates after a sale.
-- Bill generation.
+## Current features
 
-## Tech Stack
+### Administrator workspace
 
-- Python
-- Flask
-- HTML
-- CSS
-- JavaScript
-- JSON
-- Pytest
-- Git and GitHub
+- Private administrator sign-in and logout.
+- Inventory, billing, dashboard, and sales-history sections.
+- Session-based access control for protected pages and APIs.
 
-## Project Structure
+### Product inventory
 
-```text
-stationery-shop-system/
-│
-├── backend/
-├── data/
-│   ├── products.json       # legacy import source
-│   ├── sales.json          # legacy import source
-│   └── store.json          # generated canonical local state (gitignored)
-├── bills/
-├── templates/
-│   └── index.html
-├── static/
-│   ├── css/
-│   ├── js/
-│   └── assets/
-├── tests/
-│   └── test_app.py
-├── app.py
-├── requirements.txt
-├── README.md
-└── .gitignore
+- View the product catalogue with product IDs, prices, and available quantities.
+- Add, edit, and delete product records.
+- Monitor low-stock items.
+
+### Billing and checkout
+
+- Add products to a bill and adjust quantities.
+- Validate product availability before checkout.
+- Calculate subtotals and apply percentage or fixed discounts.
+- Record Cash or UPI as the in-store payment method.
+- Deduct sold quantities from inventory.
+- Generate a bill record and receipt.
+- Use checkout idempotency protection to prevent duplicate sales when a request is retried.
+
+### Dashboard and sales history
+
+- Review total sales, completed bills, product count, and low-stock count.
+- View previous sales and their bill details.
+
+## Technology
+
+| Layer | Technology |
+|---|---|
+| Backend | Python 3.13, Flask |
+| Frontend | HTML, CSS, vanilla JavaScript |
+| Production database | PostgreSQL |
+| Local development storage | JSON |
+| Database driver | psycopg |
+| Testing | pytest |
+| Hosting | Vercel |
+| Version control | Git and GitHub |
+
+## Architecture and data storage
+
+The application supports two storage modes:
+
+- **Local development:** When `DATABASE_URL` is not set, products and sales are stored together in `data/store.json`. Writes use a temporary file and atomic replacement, with a cross-process file lock. The older `products.json` and `sales.json` files are treated as one-time import sources when the canonical store file is first created.
+- **Production:** When `DATABASE_URL` is set, product, sale, checkout, dashboard, and sales-history operations use PostgreSQL. Checkout and stock deductions are handled transactionally.
+
+Database schema changes are versioned and applied explicitly. Normal application startup and requests do not run schema migrations automatically.
+
+> The local JSON store is intended for development on a shared local filesystem. Production deployments should use PostgreSQL rather than JSON files across independent serverless instances.
+
+## Security
+
+The project includes several application-level safeguards:
+
+- Administrator credentials are configured through environment variables; only a Werkzeug password hash is stored in the deployment configuration.
+- Session cookies use HTTP-only and SameSite settings, with secure cookies enabled for HTTPS deployments.
+- CSRF tokens protect authenticated state-changing requests.
+- Failed administrator sign-in attempts are rate-limited. Production uses PostgreSQL-backed shared throttling.
+- Security response headers are added by the Flask application.
+- Protected API routes require an authenticated administrator session.
+- Checkout requests use idempotency keys to guard against duplicate sale creation.
+
+Security controls still require ongoing review and deployment configuration. Do not commit secrets, database connection strings, plaintext passwords, or password hashes to the repository.
+
+## Run locally
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/nrx86/stationery-shop-system.git
+cd stationery-shop-system
 ```
 
-## How to Run the Project
+### 2. Create and activate a virtual environment
 
-### Configure admin access
+**Windows / Git Bash**
 
-The application requires an admin username and a Werkzeug password hash. Set
-these environment variables before starting the server:
+```bash
+python -m venv .venv
+source .venv/Scripts/activate
+```
+
+**macOS / Linux**
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+### 3. Install dependencies
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+### 4. Configure administrator access
+
+Set the following environment variables before starting the app:
 
 ```text
 SECRET_KEY=<long-random-secret>
@@ -76,71 +122,57 @@ ADMIN_PASSWORD_HASH=<werkzeug-password-hash>
 SESSION_COOKIE_SECURE=false
 ```
 
-Generate a password hash without storing the plaintext password in the project:
+Generate a password hash locally:
 
 ```bash
 python -c "from werkzeug.security import generate_password_hash; print(generate_password_hash('replace-this-password'))"
 ```
 
-Set `SESSION_COOKIE_SECURE=true` when serving the application over HTTPS.
+Use your own strong password in place of the example. Do not put the plaintext password or generated hash in source control.
 
-Checkout requests also require an `Idempotency-Key`; the frontend generates one
-per checkout attempt so a retried request cannot create a second sale.
+For local HTTP development, `SESSION_COOKIE_SECURE=false` allows the browser to send the session cookie over localhost. Set it to `true` when serving over HTTPS.
 
-### Production database mode
+### 5. Start the application
 
-Set `DATABASE_URL` to enable the PostgreSQL storage adapter:
+```bash
+python app.py
+```
+
+Open [http://127.0.0.1:5000](http://127.0.0.1:5000) in your browser.
+
+## PostgreSQL configuration
+
+To run the application with PostgreSQL, configure:
 
 ```text
 DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
 ```
 
-When `DATABASE_URL` is absent, local development uses one canonical
-`data/store.json` document containing both products and sales. Each update is
-written to a temporary file, flushed, and atomically replaces the previous
-state. A cross-process file lock serializes JSON reads and writes across local
-application workers; the process-local lock alone is not treated as sufficient.
-
-On first JSON-mode access, if `data/store.json` does not exist, the application
-imports the existing `data/products.json` and `data/sales.json` files once.
-The legacy files are left untouched as a recovery copy. After import,
-`store.json` is authoritative; subsequent requests do not merge or reread the
-legacy files. The canonical state file and its lock/temp files are ignored by
-Git.
-
-When `DATABASE_URL` is present, products, sales, checkout transactions,
-dashboard summaries and sales history use PostgreSQL tables and transactions.
-PostgreSQL checkout remains a single database transaction with row locking and
-idempotency protection. Schema changes are applied only through the explicit,
-versioned migration command; normal application requests never execute schema
-DDL.
-
-The JSON backend is intended for local development and a single shared
-filesystem. It is not a substitute for a shared transactional database across
-independent serverless instances; production deployments must use PostgreSQL.
-
-After setting `DATABASE_URL`, run this once for the target database before
-starting or deploying the application:
+Then apply pending schema migrations explicitly:
 
 ```bash
 python database.py migrate
 ```
 
-The migration command uses a PostgreSQL advisory lock, records applied
-versions in `schema_migrations`, and is safe to re-run. It does not import
-JSON records. Review and back up the target database before applying schema
-changes. Do not run this command against production until the migration has
-been reviewed and separately approved.
+The migration runner uses a PostgreSQL advisory lock and records applied versions in `schema_migrations`. Review the target database and back up important data before applying migrations. The migration command does not automatically import local JSON records into PostgreSQL.
 
-The application does not automatically import, overwrite or migrate the
-existing JSON data files. A separately reviewed migration is required before
-using existing local records in production.
+## Run tests
 
-### Vercel deployment preparation
+Install the project dependencies, then run:
 
-The included `vercel.json` points Vercel at the top-level Flask app and keeps
-local tests, caches, and JSON data out of the deployed function bundle.
-Configure these Vercel environment variables before deployment:
+```bash
+python -m pytest -v
+```
+
+The GitHub Actions workflow runs the backend test suite with Python 3.13 and checks Python syntax on pushes and pull requests targeting the configured branches.
+
+## Deployment
+
+The application is deployed on Vercel:
+
+**[https://stationerydesk.vercel.app](https://stationerydesk.vercel.app)**
+
+Configure the following environment variables in the Vercel project:
 
 ```text
 DATABASE_URL=<managed-postgresql-connection-string>
@@ -150,60 +182,45 @@ ADMIN_PASSWORD_HASH=<werkzeug-password-hash>
 SESSION_COOKIE_SECURE=true
 ```
 
-Apply the PostgreSQL schema explicitly with `python database.py migrate`
-before deploying. The application does not import JSON records into PostgreSQL.
-Create and verify a separate data-import plan before moving any local products
-or sales into a production database.
+Before deploying a new database environment, apply the reviewed schema migrations to its PostgreSQL database. Keep production and preview databases and credentials isolated. Never commit environment-variable values to Git.
 
-### 1. Clone the repository
+## Project structure
 
-```bash
-git clone <repository-url>
-cd stationery-shop-system
+```text
+stationery-shop-system/
+├── backend/                  # Backend package
+├── data/
+│   ├── products.json         # Legacy local import source
+│   ├── sales.json            # Legacy local import source
+│   └── store.json            # Canonical local state (generated, gitignored)
+├── bills/                    # Local bill-related files
+├── templates/
+│   ├── index.html            # Administrator workspace
+│   └── login.html            # Administrator sign-in
+├── static/
+│   ├── css/                  # Base styles, themes, and motion layers
+│   ├── js/                   # Frontend interactions and API calls
+│   └── assets/
+├── tests/                    # Automated tests
+├── app.py                    # Flask application and routes
+├── database.py               # PostgreSQL adapter and versioned migrations
+├── requirements.txt
+├── vercel.json
+└── README.md
 ```
 
-### 2. Create a virtual environment
+## Current scope and roadmap
 
-```bash
-python -m venv .venv
-```
+This repository currently implements the **private administrator workspace** for in-store shop operations.
 
-### 3. Activate the environment
+The broader product direction may include a public customer storefront and online ordering alongside in-store collection. Customer accounts, guest checkout, online payment integration, delivery coverage and pricing, payment confirmation, and refund handling are not part of the current implemented feature set.
 
-For Git Bash:
+## Project status
 
-```bash
-source .venv/Scripts/activate
-```
+**Deployed · Active development**
 
-### 4. Install the required packages
+The application has a production deployment and PostgreSQL-backed persistence. Continue validating the live sign-in, inventory, billing, sales-history, and receipt workflows as development progresses.
 
-```bash
-python -m pip install -r requirements.txt
-```
+---
 
-### 5. Run the application
-
-```bash
-python app.py
-```
-
-Open the following URL in your browser:
-
-`http://127.0.0.1:5000/`
-
-## Run Tests
-
-To run the automated tests:
-
-```bash
-python -m pytest -v
-```
-
-Current test results: **39 passed**
-
-## Project Status
-
-The basic application setup and product catalogue are completed and tested.
-
-Further development will focus on billing, stock management and the remaining required features.
+Built as a practical software engineering project by **NR86**.
