@@ -1,127 +1,95 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Admin Login | Stationery Shop</title>
-    <style>
-        :root {
-            color-scheme: light;
-            font-family: Georgia, "Times New Roman", serif;
-            background: #f5efe5;
-            color: #2e2924;
-        }
-
-        body {
-            min-height: 100vh;
-            display: grid;
-            place-items: center;
-            margin: 0;
-            background-color: #f5efe5;
-            background-image: linear-gradient(#e8dece 1px, transparent 1px),
-                linear-gradient(90deg, #e8dece 1px, transparent 1px);
-            background-size: 28px 28px;
-        }
-
-        .login-card {
-            width: min(100% - 2rem, 25rem);
-            padding: 2rem;
-            background: #fffdf8;
-            border: 1px solid #d8cbb8;
-            box-shadow: 0 16px 40px rgb(67 52 34 / 12%);
-        }
-
-        .brand-mark {
-            color: #9a5c3d;
-            font-size: 2rem;
-            font-weight: 700;
-        }
-
-        h1 {
-            margin: 0.5rem 0;
-        }
-
-        label,
-        input,
-        button {
-            display: block;
-            width: 100%;
-        }
-
-        label {
-            margin-top: 1rem;
-            font-weight: 700;
-        }
-
-        input {
-            box-sizing: border-box;
-            margin-top: 0.35rem;
-            padding: 0.75rem;
-            border: 1px solid #bcae9c;
-            background: #fff;
-        }
-
-        button {
-            margin-top: 1.25rem;
-            padding: 0.8rem;
-            border: 0;
-            background: #9a5c3d;
-            color: white;
-            font-weight: 700;
-            cursor: pointer;
-        }
-
-        #login-message {
-            min-height: 1.5rem;
-            color: #a43c32;
-        }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#24213f">
+  <title>Sign in | Stationery Playground</title>
+  <style>
+    :root{color-scheme:light;--ink:#17172b;--muted:#777487;--violet:#7865ed;--blue:#4d8ff5;--lime:#d7f36a;--paper:#fffdf8}
+    *{box-sizing:border-box}
+    body{min-height:100vh;margin:0;display:grid;place-items:center;padding:28px;background:radial-gradient(ellipse at 12% 8%,#f3a5d655,transparent 32rem),radial-gradient(ellipse at 95% 88%,#7865ed2a,transparent 34rem),#f7f4ed;color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+    .login-shell{width:min(100%,1000px);min-height:610px;display:grid;grid-template-columns:1.05fr .95fr;overflow:hidden;border:1px solid #fff;border-radius:30px;background:var(--paper);box-shadow:0 32px 100px #211d461c}
+    .welcome-panel{position:relative;isolation:isolate;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;padding:clamp(30px,5vw,58px);color:white;background:linear-gradient(145deg,#24213f,#39316a 58%,#6559b7)}
+    .welcome-panel:before{content:"";position:absolute;z-index:-1;width:430px;height:430px;right:-160px;top:-120px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#f3a5d6b8,#7865ed18 68%,transparent 70%);animation:float 12s ease-in-out infinite alternate}
+    .brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:-.3px}
+    .brand-mark{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,var(--violet),var(--blue));font:800 24px Georgia,serif;transform:rotate(-6deg)}
+    .welcome-copy{position:relative;z-index:1}
+    .eyebrow{color:#d7d2ff;font-size:10px;font-weight:850;letter-spacing:2px}
+    h1{max-width:440px;margin:20px 0;font:750 clamp(42px,6vw,68px)/.98 Georgia,serif;letter-spacing:-2.8px}
+    h1 span{color:var(--lime);font-style:italic}
+    .welcome-copy p{max-width:340px;color:#d6d2ed;line-height:1.75}
+    .doodle{position:absolute;right:9%;bottom:17%;width:125px;height:125px;border:1px solid #ffffff50;border-radius:42% 58% 60% 40%;transform:rotate(28deg);animation:spin 22s linear infinite}
+    .doodle:after{content:"✳";position:absolute;inset:0;display:grid;place-items:center;color:var(--lime);font-size:68px}
+    .welcome-foot{color:#bdb7df;font-size:9px;font-weight:800;letter-spacing:1.6px}
+    .form-panel{display:grid;align-content:center;padding:clamp(30px,5vw,64px)}
+    .form-panel h2{margin:0;font:750 34px Georgia,serif;letter-spacing:-1px}
+    .form-intro{margin:10px 0 30px;color:var(--muted);font-size:14px;line-height:1.6}
+    label{display:block;margin:18px 0 8px;font-size:12px;font-weight:800}
+    input{width:100%;padding:14px 15px;border:1px solid #23203f25;border-radius:13px;background:#fffefa;color:var(--ink);font:inherit;transition:border-color .2s,box-shadow .2s}
+    input:focus{outline:0;border-color:var(--violet);box-shadow:0 0 0 4px #7865ed20}
+    button{width:100%;display:flex;justify-content:space-between;align-items:center;margin-top:26px;padding:15px 18px;border:0;border-radius:999px;background:linear-gradient(110deg,var(--violet),#5d83ec);color:white;font-weight:850;cursor:pointer;box-shadow:0 10px 24px #7865ed30;transition:transform .3s,box-shadow .3s}
+    button:hover{transform:translateY(-3px);box-shadow:0 16px 30px #7865ed40}
+    button:disabled{opacity:.6;cursor:wait;transform:none}
+    #login-message{min-height:22px;margin:14px 0 0;color:#b74e58;font-size:13px}
+    .form-note{margin-top:30px;color:var(--muted);font-size:11px;line-height:1.6}
+    @keyframes float{to{transform:translate(-28px,32px) scale(1.1)}}
+    @keyframes spin{to{transform:rotate(388deg)}}
+    @media(max-width:720px){body{padding:14px}.login-shell{grid-template-columns:1fr;min-height:0;border-radius:22px}.welcome-panel{min-height:280px;padding:28px}.welcome-copy{margin-top:40px}.welcome-copy h1{font-size:48px}.doodle{width:80px;height:80px;right:8%;bottom:12%}.doodle:after{font-size:44px}.welcome-foot{margin-top:30px}.form-panel{padding:32px 26px 38px}}
+    @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+  </style>
 </head>
-
 <body>
-    <main class="login-card">
-        <span class="brand-mark">S.</span>
-        <h1>Stationery Shop</h1>
-        <p>Sign in to manage inventory and billing.</p>
-
-        <form id="login-form">
-            <label for="username">Username</label>
-            <input id="username" name="username" autocomplete="username" required>
-
-            <label for="password">Password</label>
-            <input id="password" name="password" type="password" autocomplete="current-password" required>
-
-            <p id="login-message" role="alert" aria-live="polite"></p>
-            <button type="submit">Sign in</button>
-        </form>
-    </main>
-
-    <script>
-        document.getElementById("login-form").addEventListener("submit", async event => {
-            event.preventDefault();
-
-            const form = new FormData(event.currentTarget);
-            const message = document.getElementById("login-message");
-            const response = await fetch("{{ url_for('login') }}", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    username: form.get("username"),
-                    password: form.get("password")
-                })
-            });
-
-            const result = await response.json();
-
-            if (!response.ok) {
-                message.textContent = result.error || "Unable to sign in.";
-                return;
-            }
-
-            window.location.assign("{{ url_for('home') }}");
+  <main class="login-shell">
+    <section class="welcome-panel" aria-label="Welcome">
+      <div class="brand"><span class="brand-mark">S.</span><span>Stationery Playground</span></div>
+      <div class="welcome-copy">
+        <div class="eyebrow">A LITTLE ORDER. A LOT OF IDEAS.</div>
+        <h1>Good things<br>start on a <span>fresh page.</span></h1>
+        <p>Your creative supply station is ready. Sign in to manage stock, build bills and keep the shop moving.</p>
+      </div>
+      <div class="doodle" aria-hidden="true"></div>
+      <div class="welcome-foot">PAPER · PENS · POSSIBILITIES</div>
+    </section>
+    <section class="form-panel">
+      <div class="eyebrow" style="color:#7865ed">ADMIN ACCESS</div>
+      <h2>Welcome back.</h2>
+      <p class="form-intro">Sign in to open your workspace and pick up where the ideas left off.</p>
+      <form id="login-form">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <p id="login-message" role="alert" aria-live="polite"></p>
+        <button id="login-submit" type="submit"><span>Enter workspace</span><span aria-hidden="true">↗</span></button>
+      </form>
+      <p class="form-note">Private workspace · Secure admin sign-in</p>
+    </section>
+  </main>
+  <script>
+    document.getElementById("login-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      const message = document.getElementById("login-message");
+      const button = document.getElementById("login-submit");
+      button.disabled = true;
+      button.querySelector("span").textContent = "Checking access…";
+      message.textContent = "";
+      try {
+        const response = await fetch("{{ url_for('login') }}", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: form.get("username"), password: form.get("password") })
         });
-    </script>
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Unable to sign in.");
+        window.location.assign("{{ url_for('home') }}");
+      } catch (error) {
+        message.textContent = error.message;
+        button.disabled = false;
+        button.querySelector("span").textContent = "Enter workspace";
+      }
+    });
+  </script>
 </body>
-
 </html>
