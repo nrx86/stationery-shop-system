@@ -115,17 +115,18 @@ class PostgresStore:
         return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     @staticmethod
-    def _sale_from_row(cursor, sale_row):
-        cursor.execute(
-            """
-            SELECT product_id, product_name, unit_price, quantity, line_total
-            FROM sale_items
-            WHERE bill_id = %s
-            ORDER BY id
-            """,
-            (sale_row["bill_id"],)
-        )
-        item_rows = cursor.fetchall()
+    def _sale_from_row(cursor, sale_row, item_rows=None):
+        if item_rows is None:
+            cursor.execute(
+                """
+                SELECT product_id, product_name, unit_price, quantity, line_total
+                FROM sale_items
+                WHERE bill_id = %s
+                ORDER BY id
+                """,
+                (sale_row["bill_id"],)
+            )
+            item_rows = cursor.fetchall()
 
         return {
             "bill_id": sale_row["bill_id"],
@@ -262,20 +263,52 @@ class PostgresStore:
         finally:
             connection.close()
 
-    def list_sales(self):
+    def list_sales(self, page=1, page_size=50):
+        page = max(1, int(page))
+        page_size = max(1, min(int(page_size), 100))
+        offset = (page - 1) * page_size
         connection = self._connection()
 
         try:
             with connection.cursor() as cursor:
+                cursor.execute("SELECT COUNT(*) AS total FROM sales")
+                total = cursor.fetchone()["total"]
+
                 cursor.execute(
                     """
                     SELECT *
                     FROM sales
                     ORDER BY sale_timestamp DESC, bill_id DESC
-                    """
+                    LIMIT %s OFFSET %s
+                    """,
+                    (page_size, offset)
                 )
                 rows = cursor.fetchall()
-                return [self._sale_from_row(cursor, row) for row in rows]
+
+                items_by_bill = {row["bill_id"]: [] for row in rows}
+                if rows:
+                    bill_ids = list(items_by_bill)
+                    placeholders = ", ".join(["%s"] * len(bill_ids))
+                    cursor.execute(
+                        f"""
+                        SELECT bill_id, product_id, product_name,
+                               unit_price, quantity, line_total
+                        FROM sale_items
+                        WHERE bill_id IN ({placeholders})
+                        ORDER BY bill_id, id
+                        """,
+                        tuple(bill_ids)
+                    )
+                    for item in cursor.fetchall():
+                        items_by_bill[item["bill_id"]].append(item)
+
+                return {
+                    "sales": [
+                        self._sale_from_row(cursor, row, items_by_bill[row["bill_id"]])
+                        for row in rows
+                    ],
+                    "total": total,
+                }
         finally:
             connection.close()
 
