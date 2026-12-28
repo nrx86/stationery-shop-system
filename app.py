@@ -6,6 +6,7 @@ import math
 import os
 import secrets
 import threading
+import time
 import uuid
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -113,7 +114,7 @@ def _login_throttle_key(configured_username):
 
 
 def _local_login_throttle(key_digest):
-    now = __import__("time").monotonic()
+    now = time.monotonic()
     with LOGIN_ATTEMPT_LOCK:
         entry = LOGIN_ATTEMPTS.get(key_digest)
         if not entry or now - entry["started_at"] >= LOGIN_ATTEMPT_WINDOW_SECONDS:
@@ -131,7 +132,7 @@ def _local_login_throttle(key_digest):
 
 
 def _record_local_login_failure(key_digest):
-    now = __import__("time").monotonic()
+    now = time.monotonic()
     with LOGIN_ATTEMPT_LOCK:
         entry = LOGIN_ATTEMPTS.get(key_digest)
         if not entry or now - entry["started_at"] >= LOGIN_ATTEMPT_WINDOW_SECONDS:
