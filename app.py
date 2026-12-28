@@ -1,4 +1,6 @@
 
+import hashlib
+import hmac
 import json
 import math
 import os
@@ -96,6 +98,89 @@ def add_security_headers(response):
 
 
 DATA_LOCK = threading.RLock()
+LOGIN_ATTEMPT_LOCK = threading.Lock()
+LOGIN_ATTEMPTS = {}
+LOGIN_ATTEMPT_LIMIT = 5
+LOGIN_ATTEMPT_WINDOW_SECONDS = 15 * 60
+
+
+def _login_throttle_key(configured_username):
+    message = f"admin-login:{configured_username.casefold()}".encode("utf-8")
+    secret = app.config["SECRET_KEY"]
+    if isinstance(secret, str):
+        secret = secret.encode("utf-8")
+    return hmac.new(secret, message, hashlib.sha256).hexdigest()
+
+
+def _local_login_throttle(key_digest):
+    now = __import__("time").monotonic()
+    with LOGIN_ATTEMPT_LOCK:
+        entry = LOGIN_ATTEMPTS.get(key_digest)
+        if not entry or now - entry["started_at"] >= LOGIN_ATTEMPT_WINDOW_SECONDS:
+            LOGIN_ATTEMPTS.pop(key_digest, None)
+            return None
+        if entry["attempts"] >= LOGIN_ATTEMPT_LIMIT:
+            return {
+                "attempts": entry["attempts"],
+                "retry_after": max(
+                    1,
+                    int(LOGIN_ATTEMPT_WINDOW_SECONDS - (now - entry["started_at"]))
+                )
+            }
+    return None
+
+
+def _record_local_login_failure(key_digest):
+    now = __import__("time").monotonic()
+    with LOGIN_ATTEMPT_LOCK:
+        entry = LOGIN_ATTEMPTS.get(key_digest)
+        if not entry or now - entry["started_at"] >= LOGIN_ATTEMPT_WINDOW_SECONDS:
+            entry = {"attempts": 0, "started_at": now}
+        entry["attempts"] += 1
+        LOGIN_ATTEMPTS[key_digest] = entry
+        return {
+            "attempts": entry["attempts"],
+            "retry_after": max(
+                1,
+                int(LOGIN_ATTEMPT_WINDOW_SECONDS - (now - entry["started_at"]))
+            )
+        }
+
+
+def _clear_local_login_failures(key_digest):
+    with LOGIN_ATTEMPT_LOCK:
+        LOGIN_ATTEMPTS.pop(key_digest, None)
+
+
+def _login_throttle_status(key_digest):
+    if database_enabled():
+        return DATABASE_STORE.get_login_throttle(key_digest)
+
+    if _is_production_environment():
+        raise DatabaseError(
+            "Shared login throttling requires DATABASE_URL in production"
+        )
+
+    return _local_login_throttle(key_digest)
+
+
+def _record_login_failure(key_digest):
+    if database_enabled():
+        return DATABASE_STORE.record_login_failure(key_digest)
+
+    if _is_production_environment():
+        raise DatabaseError(
+            "Shared login throttling requires DATABASE_URL in production"
+        )
+
+    return _record_local_login_failure(key_digest)
+
+
+def _clear_login_failures(key_digest):
+    if database_enabled():
+        DATABASE_STORE.clear_login_attempts(key_digest)
+    else:
+        _clear_local_login_failures(key_digest)
 
 
 class InvalidStoredDataError(ValueError):
@@ -191,13 +276,45 @@ def login():
             "error": "Admin authentication is not configured"
         }), 503
 
-    if (
-        not isinstance(username, str)
-        or not isinstance(password, str)
-        or not secrets.compare_digest(username, configured_username)
-        or not check_password_hash(password_hash, password)
-    ):
+    throttle_key = _login_throttle_key(configured_username)
+
+    try:
+        throttle = _login_throttle_status(throttle_key)
+    except DatabaseError:
+        app.logger.exception("Login throttle storage is unavailable")
+        return jsonify({"error": "Login is temporarily unavailable"}), 503
+
+    if throttle and throttle["attempts"] >= LOGIN_ATTEMPT_LIMIT:
+        response = jsonify({"error": "Too many login attempts. Try again later."})
+        response.headers["Retry-After"] = str(max(1, throttle["retry_after"]))
+        return response, 429
+
+    valid_credentials = (
+        isinstance(username, str)
+        and isinstance(password, str)
+        and secrets.compare_digest(username, configured_username)
+        and check_password_hash(password_hash, password)
+    )
+
+    if not valid_credentials:
+        try:
+            failure = _record_login_failure(throttle_key)
+        except DatabaseError:
+            app.logger.exception("Unable to persist failed login attempt")
+            return jsonify({"error": "Login is temporarily unavailable"}), 503
+
+        if failure["attempts"] >= LOGIN_ATTEMPT_LIMIT:
+            response = jsonify({"error": "Too many login attempts. Try again later."})
+            response.headers["Retry-After"] = str(max(1, failure["retry_after"]))
+            return response, 429
+
         return jsonify({"error": "Invalid username or password"}), 401
+
+    try:
+        _clear_login_failures(throttle_key)
+    except DatabaseError:
+        app.logger.exception("Unable to clear successful login attempts")
+        return jsonify({"error": "Login is temporarily unavailable"}), 503
 
     session.clear()
     session["authenticated"] = True
