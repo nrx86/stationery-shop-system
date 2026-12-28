@@ -51,6 +51,12 @@ CREATE TABLE IF NOT EXISTS sale_items (
     line_total NUMERIC(12, 2) NOT NULL CHECK (line_total >= 0)
 );
 
+CREATE TABLE IF NOT EXISTS login_attempts (
+    key_digest TEXT PRIMARY KEY,
+    attempts INTEGER NOT NULL CHECK (attempts > 0),
+    window_started_at TIMESTAMPTZ NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS sale_items_bill_id_idx ON sale_items (bill_id);
 CREATE INDEX IF NOT EXISTS sales_timestamp_idx ON sales (sale_timestamp DESC);
 """
@@ -101,6 +107,97 @@ class PostgresStore:
             connection.rollback()
             connection.close()
             raise DatabaseError("Unable to initialize database schema") from error
+
+    def get_login_throttle(self, key_digest):
+        connection = self._connection()
+
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT attempts,
+                           GREATEST(
+                               0,
+                               CEIL(EXTRACT(EPOCH FROM (
+                                   window_started_at
+                                   + INTERVAL '15 minutes'
+                                   - CURRENT_TIMESTAMP
+                               )))
+                           )::INTEGER AS retry_after
+                    FROM login_attempts
+                    WHERE key_digest = %s
+                      AND window_started_at > CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                    """,
+                    (key_digest,)
+                )
+                row = cursor.fetchone()
+                return row
+        except Exception as error:
+            connection.rollback()
+            raise DatabaseError("Unable to check login attempt limit") from error
+        finally:
+            connection.close()
+
+    def record_login_failure(self, key_digest):
+        connection = self._connection()
+
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO login_attempts (
+                        key_digest, attempts, window_started_at
+                    )
+                    VALUES (%s, 1, CURRENT_TIMESTAMP)
+                    ON CONFLICT (key_digest) DO UPDATE
+                    SET attempts = CASE
+                            WHEN login_attempts.window_started_at
+                                 <= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                            THEN 1
+                            ELSE login_attempts.attempts + 1
+                        END,
+                        window_started_at = CASE
+                            WHEN login_attempts.window_started_at
+                                 <= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                            THEN CURRENT_TIMESTAMP
+                            ELSE login_attempts.window_started_at
+                        END
+                    RETURNING attempts,
+                              GREATEST(
+                                  1,
+                                  CEIL(EXTRACT(EPOCH FROM (
+                                      window_started_at
+                                      + INTERVAL '15 minutes'
+                                      - CURRENT_TIMESTAMP
+                                  )))
+                              )::INTEGER AS retry_after
+                    """,
+                    (key_digest,)
+                )
+                result = cursor.fetchone()
+            connection.commit()
+            return result
+        except Exception as error:
+            connection.rollback()
+            raise DatabaseError("Unable to record login attempt") from error
+        finally:
+            connection.close()
+
+    def clear_login_attempts(self, key_digest):
+        connection = self._connection()
+
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "DELETE FROM login_attempts WHERE key_digest = %s",
+                    (key_digest,)
+                )
+            connection.commit()
+        except Exception as error:
+            connection.rollback()
+            raise DatabaseError("Unable to clear login attempts") from error
+        finally:
+            connection.close()
 
     @staticmethod
     def _money(value):
