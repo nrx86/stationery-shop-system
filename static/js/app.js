@@ -28,9 +28,23 @@ const saveProductBtn = document.getElementById("save-product-btn");
 // Navigation
 const inventoryTabBtn = document.getElementById("inventory-tab-btn");
 const billingTabBtn = document.getElementById("billing-tab-btn");
+const dashboardTabBtn = document.getElementById("dashboard-tab-btn");
+const salesTabBtn = document.getElementById("sales-tab-btn");
 
 const inventoryTabPanel = document.getElementById("inventory-tab-panel");
 const billingTabPanel = document.getElementById("billing-tab-panel");
+const dashboardTabPanel = document.getElementById("dashboard-tab-panel");
+const salesTabPanel = document.getElementById("sales-tab-panel");
+const logoutBtn = document.getElementById("logout-btn");
+
+// Dashboard and sales history
+const dashboardTotalSales = document.getElementById("dashboard-total-sales");
+const dashboardSaleCount = document.getElementById("dashboard-sale-count");
+const dashboardProductCount = document.getElementById("dashboard-product-count");
+const dashboardLowStockCount = document.getElementById("dashboard-low-stock-count");
+const dashboardMessage = document.getElementById("dashboard-message");
+const salesHistoryList = document.getElementById("sales-history-list");
+const salesMessage = document.getElementById("sales-message");
 
 // Billing
 const billingSearchInput = document.getElementById("billing-search-input");
@@ -68,6 +82,8 @@ let billingProductsLoaded = false;
 let billingCalculationRequest = 0;
 
 let checkoutInProgress = false;
+
+let checkoutId = null;
 
 
 // ==========================================
@@ -109,6 +125,16 @@ function escapeHTML(value) {
         '"': "&quot;",
         "'": "&#039;"
     })[character]);
+}
+
+
+function csrfHeaders(extraHeaders = {}) {
+    const token = document.querySelector("meta[name='csrf-token']")?.content;
+
+    return {
+        ...extraHeaders,
+        "X-CSRF-Token": token || ""
+    };
 }
 
 
@@ -348,9 +374,9 @@ productForm.addEventListener("submit", async event => {
 
             method,
 
-            headers: {
+            headers: csrfHeaders({
                 "Content-Type": "application/json"
-            },
+            }),
 
             body: JSON.stringify(product)
 
@@ -421,7 +447,8 @@ async function deleteProduct(product) {
         const response = await fetch(
             `/api/products/${encodeURIComponent(product.id)}`,
             {
-                method: "DELETE"
+                method: "DELETE",
+                headers: csrfHeaders()
             }
         );
 
@@ -482,28 +509,30 @@ cancelFormBtn.addEventListener("click", closeProductForm);
 
 function switchTab(activeTab) {
 
-    const showInventory = activeTab === "inventory";
+    const tabs = {
+        inventory: [inventoryTabBtn, inventoryTabPanel],
+        billing: [billingTabBtn, billingTabPanel],
+        dashboard: [dashboardTabBtn, dashboardTabPanel],
+        sales: [salesTabBtn, salesTabPanel]
+    };
 
-    inventoryTabPanel.hidden = !showInventory;
+    Object.entries(tabs).forEach(([tabName, [button, panel]]) => {
+        const isActive = tabName === activeTab;
+        panel.hidden = !isActive;
+        button.classList.toggle("active", isActive);
+        button.setAttribute("aria-selected", String(isActive));
+    });
 
-    billingTabPanel.hidden = showInventory;
-
-    inventoryTabBtn.classList.toggle("active", showInventory);
-
-    billingTabBtn.classList.toggle("active", !showInventory);
-
-    inventoryTabBtn.setAttribute(
-        "aria-selected",
-        String(showInventory)
-    );
-
-    billingTabBtn.setAttribute(
-        "aria-selected",
-        String(!showInventory)
-    );
-
-    if (!showInventory) {
+    if (activeTab === "billing") {
         loadBillingProducts();
+    }
+
+    if (activeTab === "dashboard") {
+        loadDashboard();
+    }
+
+    if (activeTab === "sales") {
+        loadSalesHistory();
     }
 }
 
@@ -518,8 +547,113 @@ billingTabBtn.addEventListener("click", () => {
 });
 
 
+dashboardTabBtn.addEventListener("click", () => {
+    switchTab("dashboard");
+});
+
+
+salesTabBtn.addEventListener("click", () => {
+    switchTab("sales");
+});
+
+
 // ==========================================
-// 10. BILLING — LOAD PRODUCTS
+// 10. DASHBOARD AND SALES HISTORY
+// ==========================================
+
+async function loadDashboard() {
+    try {
+        const response = await fetch("/api/dashboard");
+        const result = await response.json();
+
+        if (!response.ok) {
+            throw new Error(result.error || "Unable to load dashboard.");
+        }
+
+        dashboardTotalSales.textContent = formatCurrency(result.total_sales);
+        dashboardSaleCount.textContent = result.sale_count;
+        dashboardProductCount.textContent = result.product_count;
+        dashboardLowStockCount.textContent = result.low_stock_count;
+        dashboardMessage.textContent = "";
+    } catch (error) {
+        dashboardMessage.textContent = error.message;
+        console.error("Dashboard loading error:", error);
+    }
+}
+
+
+function historicalSaleItemCount(sale) {
+    return sale.items.reduce(
+        (total, item) => total + Number(item.quantity || 0),
+        0
+    );
+}
+
+
+async function loadSalesHistory() {
+    try {
+        const response = await fetch("/api/sales");
+        const sales = await response.json();
+
+        if (!response.ok || !Array.isArray(sales)) {
+            throw new Error(sales.error || "Unable to load sales history.");
+        }
+
+        salesHistoryList.replaceChildren();
+
+        if (sales.length === 0) {
+            const row = document.createElement("tr");
+            const cell = document.createElement("td");
+            cell.colSpan = 6;
+            cell.textContent = "No completed sales yet.";
+            row.appendChild(cell);
+            salesHistoryList.appendChild(row);
+            return;
+        }
+
+        sales.forEach(sale => {
+            const row = document.createElement("tr");
+            const date = new Date(sale.timestamp);
+            const formattedDate = Number.isNaN(date.getTime())
+                ? sale.timestamp
+                : date.toLocaleString();
+
+            [
+                sale.bill_id,
+                formattedDate,
+                sale.payment_method,
+                `${historicalSaleItemCount(sale)} units`,
+                formatCurrency(sale.total)
+            ].forEach(value => {
+                const cell = document.createElement("td");
+                cell.textContent = value;
+                row.appendChild(cell);
+            });
+
+            const actionsCell = document.createElement("td");
+            const viewButton = document.createElement("button");
+            viewButton.type = "button";
+            viewButton.className = "secondary-btn";
+            viewButton.textContent = "View / Print";
+            viewButton.addEventListener("click", () => {
+                switchTab("billing");
+                generateReceipt(sale);
+            });
+            actionsCell.appendChild(viewButton);
+            row.appendChild(actionsCell);
+            salesHistoryList.appendChild(row);
+        });
+
+        salesMessage.textContent = "";
+    } catch (error) {
+        salesMessage.textContent = error.message;
+        console.error("Sales history loading error:", error);
+    }
+}
+
+
+// ==========================================
+// 11. BILLING — LOAD PRODUCTS
 // ==========================================
 
 async function loadBillingProducts(forceRefresh = false) {
@@ -738,6 +872,8 @@ function addToCart(product) {
 
     hideReceipt();
 
+    checkoutId = null;
+
     billingMessage.textContent = "";
 
     renderCart();
@@ -824,9 +960,9 @@ async function renderBillSummary() {
 
                 method: "POST",
 
-                headers: {
+                headers: csrfHeaders({
                     "Content-Type": "application/json"
-                },
+                }),
 
                 body: JSON.stringify({
 
@@ -1050,6 +1186,8 @@ function updateCartQuantity(productId, change) {
 
     hideReceipt();
 
+    checkoutId = null;
+
     billingMessage.textContent = "";
 
     renderCart();
@@ -1216,6 +1354,11 @@ if (
 
     checkoutInProgress = true;
 
+    if (!checkoutId) {
+        checkoutId = window.crypto?.randomUUID?.() ||
+            `checkout-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    }
+
     finalizeBillBtn.disabled = true;
 
     finalizeBillBtn.textContent = "Processing...";
@@ -1230,9 +1373,10 @@ if (
 
                 method: "POST",
 
-                headers: {
-                    "Content-Type": "application/json"
-                },
+                headers: csrfHeaders({
+                    "Content-Type": "application/json",
+                    "Idempotency-Key": checkoutId
+                }),
 
                 body: JSON.stringify({
 
@@ -1282,6 +1426,8 @@ if (
 
         cart = [];
 
+        checkoutId = null;
+
         discountValueInput.value = "0";
 
         billingMessage.textContent =
@@ -1297,6 +1443,8 @@ if (
             await loadProducts();
 
             await loadBillingProducts(true);
+            await loadDashboard();
+            await loadSalesHistory();
 
         } catch (refreshError) {
 
@@ -1477,6 +1625,8 @@ discountTypeInput.addEventListener(
 
         hideReceipt();
 
+        checkoutId = null;
+
         renderBillSummary();
 
     }
@@ -1489,6 +1639,8 @@ discountValueInput.addEventListener(
 
         hideReceipt();
 
+        checkoutId = null;
+
         renderBillSummary();
 
     }
@@ -1497,13 +1649,31 @@ discountValueInput.addEventListener(
 
 paymentMethodInput.addEventListener(
     "change",
-    hideReceipt
+    () => {
+        hideReceipt();
+        checkoutId = null;
+    }
 );
 
 
 printReceiptBtn.addEventListener(
     "click",
     printReceipt
+);
+
+
+logoutBtn.addEventListener(
+    "click",
+    async () => {
+        const response = await fetch("/logout", {
+            method: "POST",
+            headers: csrfHeaders()
+        });
+
+        if (response.ok) {
+            window.location.assign("/login");
+        }
+    }
 );
 
 
