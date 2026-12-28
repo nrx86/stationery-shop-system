@@ -29,12 +29,42 @@ from database import (
 
 app = Flask(__name__)
 
+def _is_production_environment():
+    return (
+        os.environ.get("VERCEL", "").lower() in {"1", "true", "yes"}
+        or os.environ.get("APP_ENV", "").lower() == "production"
+        or os.environ.get("FLASK_ENV", "").lower() == "production"
+    )
+
+
+def _configured_secret_key():
+    configured_key = os.environ.get("SECRET_KEY")
+
+    if configured_key:
+        return configured_key
+
+    if _is_production_environment():
+        raise RuntimeError(
+            "SECRET_KEY must be configured in production deployments"
+        )
+
+    return secrets.token_hex(32)
+
+
+def _secure_session_cookie():
+    override = os.environ.get("SESSION_COOKIE_SECURE")
+
+    if override is not None:
+        return override.lower() in {"1", "true", "yes"}
+
+    return _is_production_environment()
+
+
 app.config.update(
-    SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),
+    SECRET_KEY=_configured_secret_key(),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "").lower()
-    in {"1", "true", "yes"},
+    SESSION_COOKIE_SECURE=_secure_session_cookie(),
 )
 
 DATA_LOCK = threading.RLock()
@@ -239,14 +269,33 @@ def validate_product(data):
     if not isinstance(product_id, str) or not product_id.strip():
         return None, "Product ID is required"
 
+    product_id = product_id.strip()
+    if len(product_id) > 64:
+        return None, "Product ID cannot exceed 64 characters"
+
     if not isinstance(name, str) or not name.strip():
         return None, "Product name is required"
+
+    name = name.strip()
+    if len(name) > 120:
+        return None, "Product name cannot exceed 120 characters"
 
     if isinstance(price, bool) or not isinstance(price, (int, float)):
         return None, "Price must be a valid number"
 
     if not math.isfinite(price) or price < 0:
         return None, "Price must be a non-negative number"
+
+    try:
+        decimal_price = Decimal(str(price))
+    except (InvalidOperation, ValueError, TypeError):
+        return None, "Price must be a valid number"
+
+    if not decimal_price.is_finite() or decimal_price > Decimal("9999999999.99"):
+        return None, "Price exceeds the supported maximum"
+
+    if decimal_price != decimal_price.quantize(Decimal("0.01")):
+        return None, "Price cannot have more than two decimal places"
 
     if isinstance(quantity, bool) or not isinstance(quantity, int):
         return None, "Quantity must be a whole number"
@@ -255,9 +304,9 @@ def validate_product(data):
         return None, "Quantity cannot be negative"
 
     product = {
-        "id": product_id.strip(),
-        "name": name.strip(),
-        "price": round(price, 2),
+        "id": product_id,
+        "name": name,
+        "price": float(decimal_price.quantize(Decimal("0.01"))),
         "quantity": quantity
     }
 
