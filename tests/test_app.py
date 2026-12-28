@@ -913,3 +913,70 @@ def test_sales_history_rejects_non_positive_page(client):
 
     assert response.status_code == 400
     assert response.get_json()["error"] == "Page and page_size must be positive"
+
+
+
+# ==========================================
+# LOGIN RATE-LIMITING TESTS
+# ==========================================
+
+def test_login_locks_after_five_failed_attempts(monkeypatch):
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv(
+        "ADMIN_PASSWORD_HASH",
+        generate_password_hash("test-password")
+    )
+
+    with app.test_client() as unauthenticated_client:
+        for attempt in range(4):
+            response = unauthenticated_client.post(
+                "/login",
+                json={"username": "admin", "password": "wrong-password"}
+            )
+            assert response.status_code == 401
+
+        response = unauthenticated_client.post(
+            "/login",
+            json={"username": "admin", "password": "wrong-password"}
+        )
+
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+
+
+def test_login_throttle_cannot_be_bypassed_by_changing_submitted_username(monkeypatch):
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv(
+        "ADMIN_PASSWORD_HASH",
+        generate_password_hash("test-password")
+    )
+
+    with app.test_client() as unauthenticated_client:
+        for username in ("first", "second", "third", "fourth", "fifth"):
+            response = unauthenticated_client.post(
+                "/login",
+                json={"username": username, "password": "wrong-password"}
+            )
+
+    assert response.status_code == 429
+
+
+def test_successful_login_clears_local_failed_attempts(monkeypatch):
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv(
+        "ADMIN_PASSWORD_HASH",
+        generate_password_hash("test-password")
+    )
+
+    with app.test_client() as unauthenticated_client:
+        failed = unauthenticated_client.post(
+            "/login",
+            json={"username": "admin", "password": "wrong-password"}
+        )
+        success = unauthenticated_client.post(
+            "/login",
+            json={"username": "admin", "password": "test-password"}
+        )
+
+    assert failed.status_code == 401
+    assert success.status_code == 200
