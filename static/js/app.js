@@ -45,6 +45,23 @@ const dashboardLowStockCount = document.getElementById("dashboard-low-stock-coun
 const dashboardMessage = document.getElementById("dashboard-message");
 const salesHistoryList = document.getElementById("sales-history-list");
 const salesMessage = document.getElementById("sales-message");
+const salesPreviousButton = document.getElementById("sales-previous-page");
+const salesNextButton = document.getElementById("sales-next-page");
+const salesPageLabel = document.getElementById("sales-page-label");
+let salesHistoryPage = 1;
+let salesHistoryTotalPages = 1;
+
+salesPreviousButton?.addEventListener("click", () => {
+    if (salesHistoryPage > 1) {
+        loadSalesHistory(salesHistoryPage - 1);
+    }
+});
+
+salesNextButton?.addEventListener("click", () => {
+    if (salesHistoryPage < salesHistoryTotalPages) {
+        loadSalesHistory(salesHistoryPage + 1);
+    }
+});
 
 // Billing
 const billingSearchInput = document.getElementById("billing-search-input");
@@ -590,13 +607,29 @@ function historicalSaleItemCount(sale) {
 }
 
 
-async function loadSalesHistory() {
+async function loadSalesHistory(page = salesHistoryPage) {
     try {
-        const response = await fetch("/api/sales");
+        const response = await fetch(`/api/sales?page=${page}&page_size=50`);
         const sales = await response.json();
 
         if (!response.ok || !Array.isArray(sales)) {
             throw new Error(sales.error || "Unable to load sales history.");
+        }
+
+        salesHistoryPage = Number(response.headers.get("X-Page")) || page;
+        salesHistoryTotalPages = Number(response.headers.get("X-Total-Pages")) || 1;
+
+        if (salesPreviousButton) {
+            salesPreviousButton.disabled = salesHistoryPage <= 1;
+        }
+        if (salesNextButton) {
+            salesNextButton.disabled = salesHistoryPage >= salesHistoryTotalPages;
+        }
+        if (salesPageLabel) {
+            const total = Number(response.headers.get("X-Total-Count")) || 0;
+            salesPageLabel.textContent = total === 0
+                ? "No transactions"
+                : `Page ${salesHistoryPage} of ${salesHistoryTotalPages} · ${total} transactions`;
         }
 
         salesHistoryList.replaceChildren();
@@ -605,7 +638,7 @@ async function loadSalesHistory() {
             const row = document.createElement("tr");
             const cell = document.createElement("td");
             cell.colSpan = 6;
-            cell.textContent = "No completed sales yet.";
+            cell.textContent = "No completed sales on this page.";
             row.appendChild(cell);
             salesHistoryList.appendChild(row);
             return;
