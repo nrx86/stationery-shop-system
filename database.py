@@ -75,9 +75,16 @@ class PostgresStore:
             ) from error
 
         try:
+            try:
+                connect_timeout = int(os.environ.get("DB_CONNECT_TIMEOUT", "5"))
+            except (TypeError, ValueError):
+                connect_timeout = 5
+            connect_timeout = max(1, min(connect_timeout, 15))
+
             return psycopg.connect(
                 database_url,
-                row_factory=dict_row
+                row_factory=dict_row,
+                connect_timeout=connect_timeout
             )
         except Exception as error:  # psycopg errors vary by server/config.
             raise DatabaseError("Unable to connect to the database") from error
