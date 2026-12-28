@@ -1164,3 +1164,13 @@ def test_sales_history_table_is_keyboard_scrollable_and_labelled(client):
     assert 'aria-label="Sales history table"' in html
     assert 'aria-label="Sales history"' in html
     assert 'id="sales-scroll-hint"' in html
+
+
+def test_login_submit_label_is_centered():
+    from pathlib import Path
+
+    css_path = Path(__file__).resolve().parents[1] / "static" / "css" / "login.css"
+    css = css_path.read_text(encoding="utf-8")
+
+    assert "#login-submit{" in css
+    assert "text-align:center" in css
