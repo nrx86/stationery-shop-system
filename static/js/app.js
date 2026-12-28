@@ -184,6 +184,7 @@ async function loadProducts() {
         if (sortedProducts.length === 0) {
 
             const row = document.createElement("tr");
+            row.classList.add("inventory-empty-row");
             const cell = document.createElement("td");
 
             cell.colSpan = 6;
@@ -198,27 +199,45 @@ async function loadProducts() {
         sortedProducts.forEach(product => {
 
             const row = document.createElement("tr");
+            row.classList.add("inventory-row");
 
             const idCell = document.createElement("td");
+            idCell.dataset.label = "Product ID";
             idCell.textContent = product.id;
 
             const nameCell = document.createElement("td");
+            nameCell.dataset.label = "Product name";
             nameCell.textContent = product.name;
 
             const priceCell = document.createElement("td");
+            priceCell.dataset.label = "Unit price";
             priceCell.textContent = formatCurrency(product.price);
 
             const quantityCell = document.createElement("td");
+            quantityCell.dataset.label = "Available stock";
+            quantityCell.classList.add("stock-quantity");
             quantityCell.textContent = product.quantity;
 
             const statusCell = document.createElement("td");
+            statusCell.dataset.label = "Stock status";
+            const stockBadge = document.createElement("span");
+            const stockQuantity = Number(product.quantity);
+            stockBadge.classList.add("stock-badge");
 
-            statusCell.textContent =
-                Number(product.quantity) > 0
-                    ? "In Stock"
-                    : "Out of Stock";
+            if (stockQuantity <= 0) {
+                stockBadge.classList.add("stock-badge--out");
+                stockBadge.textContent = "Out of stock";
+            } else if (stockQuantity <= 10) {
+                stockBadge.classList.add("stock-badge--low");
+                stockBadge.textContent = "Low stock";
+            } else {
+                stockBadge.classList.add("stock-badge--in");
+                stockBadge.textContent = "In stock";
+            }
+            statusCell.appendChild(stockBadge);
 
             const actionsCell = document.createElement("td");
+            actionsCell.dataset.label = "Actions";
             actionsCell.classList.add("actions-cell");
 
             // Edit button
