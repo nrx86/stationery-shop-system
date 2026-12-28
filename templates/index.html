@@ -111,7 +111,7 @@
                     </div>
 
                     <div class="inventory-actions">
-                        <span id="product-count">Loading products...</span>
+                        <span id="product-count" role="status" aria-live="polite">Loading products...</span>
 
                         <button id="add-product-btn" class="primary-btn">
                             + Add Product
@@ -120,7 +120,7 @@
                 </div>
 
                 <div class="table-wrapper">
-                    <table>
+                    <table aria-label="Product inventory">
                         <thead>
                             <tr>
                                 <th>PRODUCT ID</th>
@@ -142,7 +142,7 @@
 
             </section>
 
-            <section id="product-form-section" class="product-form-section" hidden>
+            <section id="product-form-section" class="product-form-section" aria-labelledby="form-title" hidden>
 
                 <div class="section-heading">
                     <div>
@@ -157,12 +157,12 @@
 
                     <div class="form-group">
                         <label for="product-id">Product ID</label>
-                        <input type="text" id="product-id" name="id" placeholder="Example: P006" required>
+                        <input type="text" id="product-id" name="id" maxlength="64" autocomplete="off" placeholder="Example: P006" required>
                     </div>
 
                     <div class="form-group">
                         <label for="product-name">Product Name</label>
-                        <input type="text" id="product-name" name="name" placeholder="Enter product name" required>
+                        <input type="text" id="product-name" name="name" maxlength="120" placeholder="Enter product name" required>
                     </div>
 
                     <div class="form-group">
