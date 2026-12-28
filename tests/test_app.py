@@ -66,11 +66,9 @@ def test_product_fields(client):
         assert set(product.keys()) == expected_fields
 
 
-def test_missing_product_file(client, monkeypatch):
-    monkeypatch.setattr(
-        "app.PRODUCTS_FILE",
-        "missing_products.json"
-    )
+def test_missing_product_file(client, tmp_path, monkeypatch):
+    monkeypatch.setattr("app.JSON_STATE_FILE", tmp_path / "missing_store.json")
+    monkeypatch.setattr("app.PRODUCTS_FILE", tmp_path / "missing_products.json")
 
     response = client.get("/api/products")
 
@@ -84,10 +82,7 @@ def test_invalid_product_json(client, tmp_path, monkeypatch):
     invalid_file = tmp_path / "invalid_products.json"
     invalid_file.write_text("{invalid json", encoding="utf-8")
 
-    monkeypatch.setattr(
-        "app.PRODUCTS_FILE",
-        invalid_file
-    )
+    monkeypatch.setattr("app.JSON_STATE_FILE", invalid_file)
 
     response = client.get("/api/products")
 
@@ -99,32 +94,28 @@ def test_invalid_product_json(client, tmp_path, monkeypatch):
 
 
 def create_test_products(tmp_path, monkeypatch):
-    products_file = tmp_path / "products.json"
-    sales_file = tmp_path / "sales.json"
-
-    products = [
-        {
+    state_file = tmp_path / "store.json"
+    state = {
+        "schema_version": 1,
+        "products": [{
             "id": "P001",
             "name": "Notebook",
             "price": 50.00,
             "quantity": 100
-        }
-    ]
+        }],
+        "sales": [],
+    }
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    monkeypatch.setattr("app.JSON_STATE_FILE", state_file)
+    return state_file
 
-    products_file.write_text(
-        json.dumps(products),
-        encoding="utf-8"
-    )
 
-    sales_file.write_text(
-        "[]",
-        encoding="utf-8"
-    )
+def read_test_state(state_file):
+    return json.loads(state_file.read_text(encoding="utf-8"))
 
-    monkeypatch.setattr("app.PRODUCTS_FILE", products_file)
-    monkeypatch.setattr("app.SALES_FILE", sales_file)
 
-    return products_file
+def write_test_state(state_file, state):
+    state_file.write_text(json.dumps(state), encoding="utf-8")
 
 
 
