@@ -745,3 +745,70 @@ def test_dashboard_summarizes_inventory_and_sales(
         "total_units_sold": 3,
         "total_sales": "135.00"
     }
+
+
+
+# ==========================================
+# CONFIGURATION AND PRODUCT VALIDATION HARDENING
+# ==========================================
+
+def test_production_requires_stable_secret_key(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+
+    from app import _configured_secret_key
+
+    with pytest.raises(RuntimeError, match="SECRET_KEY must be configured"):
+        _configured_secret_key()
+
+
+def test_development_secret_key_can_be_generated(monkeypatch):
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("FLASK_ENV", raising=False)
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+
+    from app import _configured_secret_key
+
+    assert len(_configured_secret_key()) >= 32
+
+
+def test_production_session_cookie_is_secure_by_default(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.delenv("SESSION_COOKIE_SECURE", raising=False)
+
+    from app import _secure_session_cookie
+
+    assert _secure_session_cookie() is True
+
+
+def test_session_cookie_can_be_disabled_for_local_development(monkeypatch):
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("FLASK_ENV", raising=False)
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "false")
+
+    from app import _secure_session_cookie
+
+    assert _secure_session_cookie() is False
+
+
+@pytest.mark.parametrize("field,value", [
+    ("id", "P" * 65),
+    ("name", "N" * 121),
+    ("price", 10000000000),
+    ("price", 1.234),
+])
+def test_product_rejects_out_of_bounds_fields(client, tmp_path, monkeypatch, field, value):
+    create_test_products(tmp_path, monkeypatch)
+    product = {
+        "id": "P002",
+        "name": "Blue Pen",
+        "price": 10,
+        "quantity": 10,
+    }
+    product[field] = value
+
+    response = client.post("/api/products", json=product)
+
+    assert response.status_code == 400
