@@ -220,15 +220,16 @@
                         </div>
                     </div>
 
-                    <div class="billing-search">
+                    <div class="billing-search" role="search">
                         <label for="billing-search-input">
                             Search products
                         </label>
 
-                        <input type="search" id="billing-search-input" placeholder="Search by product name or ID">
+                        <input type="search" id="billing-search-input" aria-controls="billing-product-list" autocomplete="off" placeholder="Search by product name or ID">
                     </div>
 
-                    <div id="billing-product-list">
+                    <p id="billing-results-count" class="billing-results-count" role="status" aria-live="polite" aria-atomic="true"></p>
+                    <div id="billing-product-list" role="list" aria-label="Available products">
                         <p>Products will appear here.</p>
                     </div>
                 </div>
@@ -242,7 +243,7 @@
                         </div>
                     </div>
 
-                    <div id="billing-cart-items">
+                    <div id="billing-cart-items" role="list" aria-label="Current order items" aria-live="polite">
                         <p>No products added yet.</p>
                     </div>
 
@@ -281,7 +282,7 @@
 
                         <div class="summary-row total-row">
                             <span>Final Payable</span>
-                            <strong id="bill-total">₹0.00</strong>
+                            <strong id="bill-total" aria-live="polite" aria-atomic="true">₹0.00</strong>
                         </div>
 
                         <div class="payment-section">
@@ -300,7 +301,7 @@
 
                         <p id="billing-message" role="status" aria-live="polite"></p>
 
-                        <button type="button" id="finalize-bill-btn" class="primary-btn" disabled>
+                        <button type="button" id="finalize-bill-btn" class="primary-btn" aria-describedby="billing-message" disabled>
                             Finalize Bill
                         </button>
                         </div>
