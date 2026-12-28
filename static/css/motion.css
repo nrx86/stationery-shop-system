@@ -1,0 +1,144 @@
+/* Midnight Paper — movement-led interaction layer.
+   Motion is functional and restrained: no flashing colour-only effects. */
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes mp-panel-arrive {
+    from { opacity: 0; transform: translate3d(0, 18px, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+  }
+
+  @keyframes mp-item-arrive {
+    from { opacity: 0; transform: translate3d(0, 12px, 0) scale(.985); }
+    to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  }
+
+  @keyframes mp-paper-arrive {
+    from { opacity: 0; transform: perspective(900px) translate3d(0, 20px, 0) rotateX(2deg); }
+    to { opacity: 1; transform: perspective(900px) translate3d(0, 0, 0) rotateX(0); }
+  }
+
+  @keyframes mp-progress-sweep {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(220%); }
+  }
+
+  @keyframes mp-tap {
+    0% { transform: scale(1); }
+    45% { transform: scale(.965); }
+    100% { transform: scale(1); }
+  }
+
+  .motion-reveal {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+    transition: opacity 620ms cubic-bezier(.2,.7,.2,1),
+      transform 620ms cubic-bezier(.2,.7,.2,1);
+    will-change: opacity, transform;
+  }
+
+  .motion-reveal.motion-visible {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    will-change: auto;
+  }
+
+  .dashboard-card.motion-reveal:nth-child(2) { transition-delay: 70ms; }
+  .dashboard-card.motion-reveal:nth-child(3) { transition-delay: 140ms; }
+  .dashboard-card.motion-reveal:nth-child(4) { transition-delay: 210ms; }
+
+  .motion-enter {
+    animation: mp-item-arrive 440ms cubic-bezier(.2,.75,.25,1) both;
+    animation-delay: var(--motion-delay, 0ms);
+  }
+
+  .motion-panel-enter {
+    animation: mp-panel-arrive 430ms cubic-bezier(.2,.75,.25,1) both;
+  }
+
+  .page-heading.motion-reveal.motion-visible h1 {
+    animation: mp-paper-arrive 700ms cubic-bezier(.2,.75,.25,1) both;
+  }
+
+  .billing-product-card {
+    transform-origin: center;
+    transition: transform 220ms cubic-bezier(.2,.75,.25,1),
+      border-color 220ms ease, box-shadow 220ms ease;
+  }
+
+  .billing-product-card:hover {
+    transform: translate3d(0, -4px, 0);
+    border-color: rgba(181,139,90,.48);
+    box-shadow: 0 12px 26px rgba(0,0,0,.22);
+  }
+
+  .primary-btn, .secondary-btn, .add-to-cart-btn, .edit-btn, .delete-btn {
+    transition: transform 180ms cubic-bezier(.2,.8,.2,1),
+      box-shadow 180ms ease, background-color 180ms ease,
+      border-color 180ms ease, color 180ms ease;
+  }
+
+  .primary-btn:hover:not(:disabled),
+  .secondary-btn:hover:not(:disabled),
+  .add-to-cart-btn:hover:not(:disabled) {
+    transform: translate3d(0, -2px, 0);
+    box-shadow: 0 7px 16px rgba(0,0,0,.18);
+  }
+
+  .primary-btn:active:not(:disabled),
+  .secondary-btn:active:not(:disabled),
+  .add-to-cart-btn:active:not(:disabled),
+  .cart-controls button:active:not(:disabled) {
+    transform: translate3d(0, 0, 0) scale(.96);
+  }
+
+  .motion-tap { animation: mp-tap 220ms ease-out; }
+
+  .nav-tab { position: relative; }
+  .nav-tab::after {
+    transform: scaleX(0);
+    transform-origin: left center;
+    transition: transform 260ms cubic-bezier(.2,.75,.25,1);
+  }
+  .nav-tab.active::after { transform: scaleX(1); }
+
+  .tab-panel:not([hidden]) { animation: mp-panel-arrive 360ms ease-out both; }
+
+  #receipt-content .receipt-paper {
+    animation: mp-paper-arrive 560ms cubic-bezier(.2,.75,.25,1) both;
+  }
+
+  #finalize-bill-btn.motion-processing {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+  }
+
+  #finalize-bill-btn.motion-processing::after {
+    position: absolute;
+    z-index: 1;
+    inset: 0 auto 0 0;
+    width: 38%;
+    content: "";
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.26), transparent);
+    animation: mp-progress-sweep 1.15s ease-in-out infinite;
+    pointer-events: none;
+  }
+
+  .summary-row strong, .cart-quantity, .stock-quantity {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-reveal,
+  .motion-visible,
+  .motion-enter,
+  .motion-panel-enter,
+  .tab-panel:not([hidden]),
+  #receipt-content .receipt-paper {
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+}

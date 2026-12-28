@@ -1,127 +1,33 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Admin Login | Stationery Shop</title>
-    <style>
-        :root {
-            color-scheme: light;
-            font-family: Georgia, "Times New Roman", serif;
-            background: #f5efe5;
-            color: #2e2924;
-        }
-
-        body {
-            min-height: 100vh;
-            display: grid;
-            place-items: center;
-            margin: 0;
-            background-color: #f5efe5;
-            background-image: linear-gradient(#e8dece 1px, transparent 1px),
-                linear-gradient(90deg, #e8dece 1px, transparent 1px);
-            background-size: 28px 28px;
-        }
-
-        .login-card {
-            width: min(100% - 2rem, 25rem);
-            padding: 2rem;
-            background: #fffdf8;
-            border: 1px solid #d8cbb8;
-            box-shadow: 0 16px 40px rgb(67 52 34 / 12%);
-        }
-
-        .brand-mark {
-            color: #9a5c3d;
-            font-size: 2rem;
-            font-weight: 700;
-        }
-
-        h1 {
-            margin: 0.5rem 0;
-        }
-
-        label,
-        input,
-        button {
-            display: block;
-            width: 100%;
-        }
-
-        label {
-            margin-top: 1rem;
-            font-weight: 700;
-        }
-
-        input {
-            box-sizing: border-box;
-            margin-top: 0.35rem;
-            padding: 0.75rem;
-            border: 1px solid #bcae9c;
-            background: #fff;
-        }
-
-        button {
-            margin-top: 1.25rem;
-            padding: 0.8rem;
-            border: 0;
-            background: #9a5c3d;
-            color: white;
-            font-weight: 700;
-            cursor: pointer;
-        }
-
-        #login-message {
-            min-height: 1.5rem;
-            color: #a43c32;
-        }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#17191D">
+  <title>Sign in | Stationery Shop</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/login.css') }}">
 </head>
-
 <body>
-    <main class="login-card">
-        <span class="brand-mark">S.</span>
-        <h1>Stationery Shop</h1>
-        <p>Sign in to manage inventory and billing.</p>
-
-        <form id="login-form">
-            <label for="username">Username</label>
-            <input id="username" name="username" autocomplete="username" required>
-
-            <label for="password">Password</label>
-            <input id="password" name="password" type="password" autocomplete="current-password" required>
-
-            <p id="login-message" role="alert" aria-live="polite"></p>
-            <button type="submit">Sign in</button>
-        </form>
-    </main>
-
-    <script>
-        document.getElementById("login-form").addEventListener("submit", async event => {
-            event.preventDefault();
-
-            const form = new FormData(event.currentTarget);
-            const message = document.getElementById("login-message");
-            const response = await fetch("{{ url_for('login') }}", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    username: form.get("username"),
-                    password: form.get("password")
-                })
-            });
-
-            const result = await response.json();
-
-            if (!response.ok) {
-                message.textContent = result.error || "Unable to sign in.";
-                return;
-            }
-
-            window.location.assign("{{ url_for('home') }}");
-        });
-    </script>
+  <main class="login-shell">
+    <div class="brand"><span class="brand-mark">S.</span><span>Stationery Shop</span></div>
+    <p class="eyebrow">STAFF SIGN IN</p>
+    <h1>Welcome back.</h1>
+    <p class="intro">Sign in to manage stock, prepare bills and review shop sales.</p>
+    <form id="login-form" data-login-url="{{ url_for('login') }}" data-home-url="{{ url_for('home') }}">
+      <label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" required>
+      <label for="password">Password</label>
+      <div class="password-wrap">
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button class="toggle-password" id="toggle-password" type="button" aria-label="Show password" aria-pressed="false" title="Show password">
+          <svg class="password-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+        </button>
+      </div>
+      <p id="login-message" role="alert" aria-live="polite"></p>
+      <button id="login-submit" type="submit">Sign in</button>
+    </form>
+    <p class="form-note">Private shop workspace</p>
+  </main>
+  <script src="{{ url_for('static', filename='js/login.js') }}" defer></script>
 </body>
-
 </html>

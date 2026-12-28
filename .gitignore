@@ -10,3 +10,8 @@ __pycache__/
 
 # Environment variables and secrets
 .env
+
+# Canonical local JSON state and atomic-write artifacts
+data/store.json
+data/store.json.lock
+data/.store.json.*.tmp

@@ -66,11 +66,9 @@ def test_product_fields(client):
         assert set(product.keys()) == expected_fields
 
 
-def test_missing_product_file(client, monkeypatch):
-    monkeypatch.setattr(
-        "app.PRODUCTS_FILE",
-        "missing_products.json"
-    )
+def test_missing_product_file(client, tmp_path, monkeypatch):
+    monkeypatch.setattr("app.JSON_STATE_FILE", tmp_path / "missing_store.json")
+    monkeypatch.setattr("app.PRODUCTS_FILE", tmp_path / "missing_products.json")
 
     response = client.get("/api/products")
 
@@ -84,10 +82,7 @@ def test_invalid_product_json(client, tmp_path, monkeypatch):
     invalid_file = tmp_path / "invalid_products.json"
     invalid_file.write_text("{invalid json", encoding="utf-8")
 
-    monkeypatch.setattr(
-        "app.PRODUCTS_FILE",
-        invalid_file
-    )
+    monkeypatch.setattr("app.JSON_STATE_FILE", invalid_file)
 
     response = client.get("/api/products")
 
@@ -99,32 +94,116 @@ def test_invalid_product_json(client, tmp_path, monkeypatch):
 
 
 def create_test_products(tmp_path, monkeypatch):
-    products_file = tmp_path / "products.json"
-    sales_file = tmp_path / "sales.json"
-
-    products = [
-        {
+    state_file = tmp_path / "store.json"
+    state = {
+        "schema_version": 1,
+        "products": [{
             "id": "P001",
             "name": "Notebook",
             "price": 50.00,
             "quantity": 100
-        }
-    ]
+        }],
+        "sales": [],
+    }
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    monkeypatch.setattr("app.JSON_STATE_FILE", state_file)
+    return state_file
 
-    products_file.write_text(
-        json.dumps(products),
-        encoding="utf-8"
-    )
 
-    sales_file.write_text(
-        "[]",
-        encoding="utf-8"
-    )
+def read_test_state(state_file):
+    return json.loads(state_file.read_text(encoding="utf-8"))
+
+
+def write_test_state(state_file, state):
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+
+def _increment_json_state_in_process(state_path, iterations):
+    import time
+    from pathlib import Path
+    import app as app_module
+
+    app_module.JSON_STATE_FILE = Path(state_path)
+    for _ in range(iterations):
+        with app_module._json_store_lock():
+            state = app_module._load_json_state()
+            current = state.get("counter", 0)
+            time.sleep(0.005)
+            state["counter"] = current + 1
+            app_module._save_json_state(state)
+
+
+def test_legacy_json_files_are_imported_once(client, tmp_path, monkeypatch):
+    products_file = tmp_path / "products.json"
+    sales_file = tmp_path / "sales.json"
+    state_file = tmp_path / "store.json"
+    products_file.write_text(json.dumps([{
+        "id": "P009", "name": "Legacy Pen", "price": 12.5, "quantity": 8
+    }]), encoding="utf-8")
+    sales_file.write_text(json.dumps([{
+        "bill_id": "LEGACY-1", "items": [], "total": "12.50"
+    }]), encoding="utf-8")
 
     monkeypatch.setattr("app.PRODUCTS_FILE", products_file)
     monkeypatch.setattr("app.SALES_FILE", sales_file)
+    monkeypatch.setattr("app.JSON_STATE_FILE", state_file)
 
-    return products_file
+    response = client.get("/api/products")
+    assert response.status_code == 200
+    state = read_test_state(state_file)
+    assert state["products"][0]["id"] == "P009"
+    assert state["sales"][0]["bill_id"] == "LEGACY-1"
+
+    # Legacy files remain untouched; the canonical file wins on later reads.
+    products_file.write_text("[]", encoding="utf-8")
+    assert client.get("/api/products").get_json()[0]["id"] == "P009"
+
+
+def test_atomic_json_write_failure_preserves_previous_state(
+    client, tmp_path, monkeypatch
+):
+    state_file = create_test_products(tmp_path, monkeypatch)
+    original = read_test_state(state_file)
+
+    def fail_replace(source, destination):
+        raise OSError("Simulated atomic replace failure")
+
+    monkeypatch.setattr("app.os.replace", fail_replace)
+    with pytest.raises(OSError, match="Simulated atomic replace failure"):
+        from app import _save_json_state
+        changed = dict(original)
+        changed["sales"] = [{"bill_id": "SHOULD-NOT-COMMIT", "items": []}]
+        _save_json_state(changed)
+
+    assert read_test_state(state_file) == original
+    assert list(tmp_path.glob(".store.json.*.tmp")) == []
+
+
+def test_json_file_lock_serializes_separate_processes(tmp_path, monkeypatch):
+    import multiprocessing
+
+    state_file = tmp_path / "store.json"
+    state_file.write_text(json.dumps({
+        "schema_version": 1,
+        "products": [],
+        "sales": [],
+        "counter": 0,
+    }), encoding="utf-8")
+
+    context = multiprocessing.get_context("spawn")
+    processes = [
+        context.Process(
+            target=_increment_json_state_in_process,
+            args=(str(state_file), 8),
+        )
+        for _ in range(2)
+    ]
+    for process in processes:
+        process.start()
+    for process in processes:
+        process.join(timeout=20)
+        assert process.exitcode == 0
+
+    assert read_test_state(state_file)["counter"] == 16
 
 
 
@@ -143,7 +222,7 @@ def test_add_product(client, tmp_path, monkeypatch):
     assert response.status_code == 201
     assert response.get_json()["message"] == "Product added successfully"
 
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
 
     assert len(products) == 2
     assert products[1]["id"] == "P002"
@@ -195,7 +274,7 @@ def test_update_product(client, tmp_path, monkeypatch):
 
     assert response.status_code == 200
 
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
 
     assert products[0]["name"] == "Updated Notebook"
     assert products[0]["price"] == 60.00
@@ -224,7 +303,7 @@ def test_delete_product(client, tmp_path, monkeypatch):
 
     assert response.status_code == 200
 
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
 
     assert len(products) == 0
 
@@ -238,14 +317,13 @@ def test_delete_nonexistent_product(client, tmp_path, monkeypatch):
 
 
 def test_invalid_product_data_structure(client, tmp_path, monkeypatch):
-    products_file = tmp_path / "products.json"
-
-    products_file.write_text(
-        '{"id": "P001", "name": "Notebook"}',
-        encoding="utf-8"
-    )
-
-    monkeypatch.setattr("app.PRODUCTS_FILE", products_file)
+    products_file = tmp_path / "store.json"
+    products_file.write_text(json.dumps({
+        "schema_version": 1,
+        "products": {"id": "P001", "name": "Notebook"},
+        "sales": [],
+    }), encoding="utf-8")
+    monkeypatch.setattr("app.JSON_STATE_FILE", products_file)
 
     response = client.get("/api/products")
 
@@ -256,16 +334,16 @@ def test_invalid_product_data_structure(client, tmp_path, monkeypatch):
 
 
 def test_product_file_write_error(client, tmp_path, monkeypatch):
-    products_file = tmp_path / "products.json"
-
-    products_file.write_text("[]", encoding="utf-8")
-
-    monkeypatch.setattr("app.PRODUCTS_FILE", products_file)
+    products_file = tmp_path / "store.json"
+    products_file.write_text(json.dumps({
+        "schema_version": 1, "products": [], "sales": []
+    }), encoding="utf-8")
+    monkeypatch.setattr("app.JSON_STATE_FILE", products_file)
 
     def fail_save(products):
         raise OSError("Simulated write failure")
 
-    monkeypatch.setattr("app.save_products", fail_save)
+    monkeypatch.setattr("app._save_json_state", fail_save)
 
     response = client.post(
         "/api/products",
@@ -431,13 +509,12 @@ def test_negative_discount_rejected(client, tmp_path, monkeypatch):
 def test_invalid_product_price_in_bill(client, tmp_path, monkeypatch):
     products_file = create_test_products(tmp_path, monkeypatch)
 
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
     products[0]["price"] = "invalid"
 
-    products_file.write_text(
-        json.dumps(products),
-        encoding="utf-8"
-    )
+    state = read_test_state(products_file)
+    state["products"] = products
+    write_test_state(products_file, state)
 
     response = client.post(
         "/api/billing/calculate",
@@ -468,13 +545,12 @@ def test_checkout_rejects_insufficient_stock(client, tmp_path, monkeypatch):
     assert response.status_code == 400
     assert response.get_json()["error"] == "Insufficient stock for Notebook"
 
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
     assert products[0]["quantity"] == 100
 
 
 def test_checkout_successfully_deducts_stock(client, tmp_path, monkeypatch):
     products_file = create_test_products(tmp_path, monkeypatch)
-    sales_file = tmp_path / "sales.json"
 
     response = client.post(
         "/api/billing/checkout",
@@ -500,10 +576,10 @@ def test_checkout_successfully_deducts_stock(client, tmp_path, monkeypatch):
     assert bill["items"][0]["product_name"] == "Notebook"
     assert bill["items"][0]["quantity"] == 3
 
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
     assert products[0]["quantity"] == 97
 
-    sales = json.loads(sales_file.read_text(encoding="utf-8"))
+    sales = read_test_state(products_file)["sales"]
     assert len(sales) == 1
     assert sales[0]["bill_id"] == bill["bill_id"]
 
@@ -512,12 +588,11 @@ def test_checkout_does_not_deduct_stock_when_save_fails(
     client, tmp_path, monkeypatch
 ):
     products_file = create_test_products(tmp_path, monkeypatch)
-    sales_file = tmp_path / "sales.json"
 
     def fail_save(products):
         raise OSError("Simulated write failure")
 
-    monkeypatch.setattr("app.save_products", fail_save)
+    monkeypatch.setattr("app._save_json_state", fail_save)
 
     response = client.post(
         "/api/billing/checkout",
@@ -530,12 +605,8 @@ def test_checkout_does_not_deduct_stock_when_save_fails(
 
     assert response.status_code == 500
 
-    products = json.loads(
-        products_file.read_text(encoding="utf-8")
-    )
-    sales = json.loads(
-        sales_file.read_text(encoding="utf-8")
-    )
+    products = read_test_state(products_file)["products"]
+    sales = read_test_state(products_file)["sales"]
 
     assert products[0]["quantity"] == 100
     assert sales == []
@@ -546,9 +617,7 @@ def test_checkout_does_not_partially_deduct_stock(
 ):
     products_file = create_test_products(tmp_path, monkeypatch)
 
-    products = json.loads(
-        products_file.read_text(encoding="utf-8")
-    )
+    products = read_test_state(products_file)["products"]
 
     products.append({
         "id": "P002",
@@ -557,10 +626,9 @@ def test_checkout_does_not_partially_deduct_stock(
         "quantity": 2
     })
 
-    products_file.write_text(
-        json.dumps(products),
-        encoding="utf-8"
-    )
+    state = read_test_state(products_file)
+    state["products"] = products
+    write_test_state(products_file, state)
 
     response = client.post(
         "/api/billing/checkout",
@@ -577,9 +645,7 @@ def test_checkout_does_not_partially_deduct_stock(
     assert response.status_code == 400
     assert response.get_json()["error"] == "Insufficient stock for Blue Pen"
 
-    updated_products = json.loads(
-        products_file.read_text(encoding="utf-8")
-    )
+    updated_products = read_test_state(products_file)["products"]
 
     assert updated_products[0]["quantity"] == 100
     assert updated_products[1]["quantity"] == 2
@@ -675,37 +741,33 @@ def test_checkout_is_idempotent(client, tmp_path, monkeypatch):
     assert second_response.get_json()["duplicate"] is True
     assert second_response.get_json()["bill"] == first_response.get_json()["bill"]
 
-    products = json.loads(products_file.read_text(encoding="utf-8"))
-    sales = json.loads(
-        (tmp_path / "sales.json").read_text(encoding="utf-8")
-    )
+    products = read_test_state(products_file)["products"]
+    sales = read_test_state(products_file)["sales"]
 
     assert products[0]["quantity"] == 97
     assert len(sales) == 1
 
 
 def test_sales_history_returns_newest_sale_first(client, tmp_path, monkeypatch):
-    create_test_products(tmp_path, monkeypatch)
-    sales_file = tmp_path / "sales.json"
-    sales_file.write_text(
-        json.dumps([
-            {
-                "bill_id": "BILL-1",
-                "timestamp": "2026-01-01T10:00:00+05:30",
-                "payment_method": "Cash",
-                "items": [],
-                "total": "10.00"
-            },
-            {
-                "bill_id": "BILL-2",
-                "timestamp": "2026-01-02T10:00:00+05:30",
-                "payment_method": "UPI",
-                "items": [],
-                "total": "20.00"
-            }
-        ]),
-        encoding="utf-8"
-    )
+    state_file = create_test_products(tmp_path, monkeypatch)
+    state = read_test_state(state_file)
+    state["sales"] = [
+        {
+            "bill_id": "BILL-1",
+            "timestamp": "2026-01-01T10:00:00+05:30",
+            "payment_method": "Cash",
+            "items": [],
+            "total": "10.00"
+        },
+        {
+            "bill_id": "BILL-2",
+            "timestamp": "2026-01-02T10:00:00+05:30",
+            "payment_method": "UPI",
+            "items": [],
+            "total": "20.00"
+        }
+    ]
+    write_test_state(state_file, state)
 
     response = client.get("/api/sales")
 
@@ -719,20 +781,21 @@ def test_dashboard_summarizes_inventory_and_sales(
     client, tmp_path, monkeypatch
 ):
     products_file = create_test_products(tmp_path, monkeypatch)
-    products = json.loads(products_file.read_text(encoding="utf-8"))
+    products = read_test_state(products_file)["products"]
     products[0]["quantity"] = 5
-    products_file.write_text(json.dumps(products), encoding="utf-8")
+    state = read_test_state(products_file)
+    state["products"] = products
+    write_test_state(products_file, state)
 
-    (tmp_path / "sales.json").write_text(
-        json.dumps([{
-            "bill_id": "BILL-1",
-            "timestamp": "2026-01-01T10:00:00+05:30",
-            "payment_method": "Cash",
-            "items": [{"quantity": 3}],
-            "total": "135.00"
-        }]),
-        encoding="utf-8"
-    )
+    state = read_test_state(products_file)
+    state["sales"] = [{
+        "bill_id": "BILL-1",
+        "timestamp": "2026-01-01T10:00:00+05:30",
+        "payment_method": "Cash",
+        "items": [{"quantity": 3}],
+        "total": "135.00"
+    }]
+    write_test_state(products_file, state)
 
     response = client.get("/api/dashboard")
 
@@ -745,3 +808,369 @@ def test_dashboard_summarizes_inventory_and_sales(
         "total_units_sold": 3,
         "total_sales": "135.00"
     }
+
+
+
+# ==========================================
+# CONFIGURATION AND PRODUCT VALIDATION HARDENING
+# ==========================================
+
+def test_production_requires_stable_secret_key(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+
+    from app import _configured_secret_key
+
+    with pytest.raises(RuntimeError, match="SECRET_KEY must be configured"):
+        _configured_secret_key()
+
+
+def test_development_secret_key_can_be_generated(monkeypatch):
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("FLASK_ENV", raising=False)
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+
+    from app import _configured_secret_key
+
+    assert len(_configured_secret_key()) >= 32
+
+
+def test_production_session_cookie_is_secure_by_default(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.delenv("SESSION_COOKIE_SECURE", raising=False)
+
+    from app import _secure_session_cookie
+
+    assert _secure_session_cookie() is True
+
+
+def test_session_cookie_can_be_disabled_for_local_development(monkeypatch):
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("FLASK_ENV", raising=False)
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "false")
+
+    from app import _secure_session_cookie
+
+    assert _secure_session_cookie() is False
+
+
+@pytest.mark.parametrize("field,value", [
+    ("id", "P" * 65),
+    ("name", "N" * 121),
+    ("price", 10000000000),
+    ("price", 1.234),
+])
+def test_product_rejects_out_of_bounds_fields(client, tmp_path, monkeypatch, field, value):
+    create_test_products(tmp_path, monkeypatch)
+    product = {
+        "id": "P002",
+        "name": "Blue Pen",
+        "price": 10,
+        "quantity": 10,
+    }
+    product[field] = value
+
+    response = client.post("/api/products", json=product)
+
+    assert response.status_code == 400
+
+
+# ==========================================
+# RESPONSE SECURITY HEADERS AND LOGIN CSP
+# ==========================================
+
+def test_security_headers_are_present(client):
+    response = client.get("/login")
+
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert response.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+    assert "camera=()" in response.headers["Permissions-Policy"]
+    assert response.headers["Cross-Origin-Opener-Policy"] == "same-origin"
+
+
+def test_login_uses_restrictive_content_security_policy(client):
+    response = client.get("/login")
+    policy = response.headers["Content-Security-Policy"]
+
+    assert "script-src 'self'" in policy
+    assert "style-src 'self'" in policy
+    assert "frame-ancestors 'none'" in policy
+    assert "'unsafe-inline'" not in policy
+
+
+def test_login_assets_are_external_and_local():
+    with app.test_client() as unauthenticated_client:
+        response = unauthenticated_client.get("/login")
+    html = response.get_data(as_text=True)
+
+    assert "/static/css/login.css" in html
+    assert "/static/js/login.js" in html
+    assert "<style>" not in html
+    assert "<script>" not in html
+
+
+def test_login_assets_are_served(client):
+    assert client.get("/static/css/login.css").status_code == 200
+    assert client.get("/static/js/login.js").status_code == 200
+
+
+def test_sales_history_paginates_and_reports_metadata(client, tmp_path, monkeypatch):
+    create_test_products(tmp_path, monkeypatch)
+    sales = [
+        {
+            "bill_id": f"BILL-{index:03d}",
+            "timestamp": f"2026-01-{(index % 28) + 1:02d}T10:00:00+05:30",
+            "payment_method": "Cash",
+            "items": [],
+            "total": "10.00"
+        }
+        for index in range(1, 56)
+    ]
+    state_file = tmp_path / "store.json"
+    state_file.write_text(json.dumps({
+        "schema_version": 1,
+        "products": [{"id": "P001", "name": "Notebook", "price": 50.0, "quantity": 100}],
+        "sales": sales,
+    }), encoding="utf-8")
+    monkeypatch.setattr("app.JSON_STATE_FILE", state_file)
+
+    response = client.get("/api/sales?page=2&page_size=20")
+
+    assert response.status_code == 200
+    assert len(response.get_json()) == 20
+    assert response.headers["X-Total-Count"] == "55"
+    assert response.headers["X-Page"] == "2"
+    assert response.headers["X-Page-Size"] == "20"
+    assert response.headers["X-Total-Pages"] == "3"
+
+
+def test_sales_history_caps_page_size_at_100(client, tmp_path, monkeypatch):
+    state_file = create_test_products(tmp_path, monkeypatch)
+    state = read_test_state(state_file)
+    state["sales"] = [{
+        "bill_id": f"BILL-{index:03d}",
+        "timestamp": "2026-01-01T10:00:00+05:30",
+        "payment_method": "Cash",
+        "items": [],
+        "total": "10.00"
+    } for index in range(105)]
+    write_test_state(state_file, state)
+
+    response = client.get("/api/sales?page_size=500")
+
+    assert response.status_code == 200
+    assert len(response.get_json()) == 100
+    assert response.headers["X-Page-Size"] == "100"
+
+
+def test_sales_history_rejects_invalid_pagination(client):
+    response = client.get("/api/sales?page=zero&page_size=10")
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "Page and page_size must be whole numbers"
+
+
+def test_sales_history_rejects_non_positive_page(client):
+    response = client.get("/api/sales?page=0&page_size=10")
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "Page and page_size must be positive"
+
+
+
+# ==========================================
+# LOGIN RATE-LIMITING TESTS
+# ==========================================
+
+def test_login_locks_after_five_failed_attempts(monkeypatch):
+    monkeypatch.setattr("app.LOGIN_ATTEMPTS", {})
+    monkeypatch.setattr("app.LOGIN_ATTEMPTS", {})
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv(
+        "ADMIN_PASSWORD_HASH",
+        generate_password_hash("test-password")
+    )
+
+    with app.test_client() as unauthenticated_client:
+        for attempt in range(4):
+            response = unauthenticated_client.post(
+                "/login",
+                json={"username": "admin", "password": "wrong-password"}
+            )
+            assert response.status_code == 401
+
+        response = unauthenticated_client.post(
+            "/login",
+            json={"username": "admin", "password": "wrong-password"}
+        )
+
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+
+
+def test_login_throttle_cannot_be_bypassed_by_changing_submitted_username(monkeypatch):
+    monkeypatch.setattr("app.LOGIN_ATTEMPTS", {})
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv(
+        "ADMIN_PASSWORD_HASH",
+        generate_password_hash("test-password")
+    )
+
+    with app.test_client() as unauthenticated_client:
+        for username in ("first", "second", "third", "fourth", "fifth"):
+            response = unauthenticated_client.post(
+                "/login",
+                json={"username": username, "password": "wrong-password"}
+            )
+
+    assert response.status_code == 429
+
+
+def test_successful_login_clears_local_failed_attempts(monkeypatch):
+    monkeypatch.setattr("app.LOGIN_ATTEMPTS", {})
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv(
+        "ADMIN_PASSWORD_HASH",
+        generate_password_hash("test-password")
+    )
+
+    with app.test_client() as unauthenticated_client:
+        failed = unauthenticated_client.post(
+            "/login",
+            json={"username": "admin", "password": "wrong-password"}
+        )
+        success = unauthenticated_client.post(
+            "/login",
+            json={"username": "admin", "password": "test-password"}
+        )
+
+    assert failed.status_code == 401
+    assert success.status_code == 200
+
+
+
+def test_production_login_throttle_fails_closed_without_shared_database(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv(
+        "ADMIN_PASSWORD_HASH",
+        generate_password_hash("test-password")
+    )
+
+    with app.test_client() as unauthenticated_client:
+        response = unauthenticated_client.post(
+            "/login",
+            json={"username": "admin", "password": "wrong-password"}
+        )
+
+    assert response.status_code == 503
+    assert response.get_json()["error"] == "Login is temporarily unavailable"
+
+
+# ==========================================
+# MIDNIGHT PAPER — DESIGN FOUNDATION
+# ==========================================
+
+def test_midnight_paper_stylesheet_is_loaded_and_served(client):
+    response = client.get("/")
+    html = response.get_data(as_text=True)
+
+    assert "/static/css/midnight-paper.css" in html
+    stylesheet = client.get("/static/css/midnight-paper.css")
+    assert stylesheet.status_code == 200
+    css = stylesheet.get_data(as_text=True)
+    assert "--background:#17191D" in css
+    assert "--text:#F3EEE3" in css
+
+
+def test_login_uses_midnight_paper_theme(client):
+    with app.test_client() as unauthenticated_client:
+        response = unauthenticated_client.get("/login")
+
+    html = response.get_data(as_text=True)
+    assert 'content="#17191D"' in html
+    assert "/static/css/login.css" in html
+
+
+def test_login_script_uses_rendered_route_urls(client):
+    with app.test_client() as unauthenticated_client:
+        page = unauthenticated_client.get("/login")
+        script = unauthenticated_client.get("/static/js/login.js")
+
+    html = page.get_data(as_text=True)
+    javascript = script.get_data(as_text=True)
+    assert 'data-login-url="/login"' in html
+    assert 'data-home-url="/"' in html
+    assert "{{ url_for" not in javascript
+    assert "loginForm.dataset.loginUrl" in javascript
+
+
+def test_inventory_table_exposes_accessible_status_and_field_limits(client):
+    response = client.get("/")
+    html = response.get_data(as_text=True)
+
+    assert 'aria-label="Product inventory"' in html
+    assert 'aria-live="polite"' in html
+    assert 'maxlength="64"' in html
+    assert 'maxlength="120"' in html
+
+
+def test_billing_workspace_has_accessible_live_regions(client):
+    response = client.get("/")
+    html = response.get_data(as_text=True)
+
+    assert 'role="search"' in html
+    assert 'aria-controls="billing-product-list"' in html
+    assert 'id="billing-results-count" class="billing-results-count" role="status"' in html
+    assert 'aria-label="Current order items" aria-live="polite"' in html
+    assert 'id="bill-total" aria-live="polite"' in html
+
+
+def test_billing_script_exposes_product_stock_and_action_labels(client):
+    response = client.get("/static/js/app.js")
+    javascript = response.get_data(as_text=True)
+
+    assert 'productCard.setAttribute("role", "listitem")' in javascript
+    assert 'stock.classList.add("product-stock--low")' in javascript
+    assert 'addButton.setAttribute(' in javascript
+    assert 'quantity.setAttribute("aria-label", "Quantity for " + item.name)' in javascript
+
+
+def test_receipt_region_is_announced_accessibly(client):
+    response = client.get("/")
+    html = response.get_data(as_text=True)
+
+    assert 'id="receipt-content" role="status" aria-live="polite" aria-atomic="true"' in html
+
+
+def test_receipt_script_builds_safe_semantic_item_table(client):
+    response = client.get("/static/js/app.js")
+    javascript = response.get_data(as_text=True)
+
+    assert 'table.className = "receipt-items-table"' in javascript
+    assert 'itemName.textContent = item.product_name' in javascript
+    assert 'lineTotal.textContent = formatCurrency(item.line_total)' in javascript
+    assert '.receipt-items-table' in javascript
+
+
+def test_sales_history_table_is_keyboard_scrollable_and_labelled(client):
+    response = client.get("/")
+    html = response.get_data(as_text=True)
+
+    assert 'aria-label="Sales history table"' in html
+    assert 'aria-label="Sales history"' in html
+    assert 'id="sales-scroll-hint"' in html
+
+
+def test_login_submit_label_is_centered():
+    from pathlib import Path
+
+    css_path = Path(__file__).resolve().parents[1] / "static" / "css" / "login.css"
+    css = css_path.read_text(encoding="utf-8")
+
+    assert "#login-submit{" in css
+    assert "text-align:center" in css

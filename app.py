@@ -1,10 +1,15 @@
 
+import hashlib
+import hmac
 import json
 import math
 import os
 import secrets
 import threading
+import tempfile
+import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
@@ -29,23 +34,166 @@ from database import (
 
 app = Flask(__name__)
 
+def _is_production_environment():
+    return (
+        os.environ.get("VERCEL", "").lower() in {"1", "true", "yes"}
+        or os.environ.get("APP_ENV", "").lower() == "production"
+        or os.environ.get("FLASK_ENV", "").lower() == "production"
+    )
+
+
+def _configured_secret_key():
+    configured_key = os.environ.get("SECRET_KEY")
+
+    if configured_key:
+        return configured_key
+
+    if _is_production_environment():
+        raise RuntimeError(
+            "SECRET_KEY must be configured in production deployments"
+        )
+
+    return secrets.token_hex(32)
+
+
+def _secure_session_cookie():
+    override = os.environ.get("SESSION_COOKIE_SECURE")
+
+    if override is not None:
+        return override.lower() in {"1", "true", "yes"}
+
+    return _is_production_environment()
+
+
 app.config.update(
-    SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),
+    SECRET_KEY=_configured_secret_key(),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "").lower()
-    in {"1", "true", "yes"},
+    SESSION_COOKIE_SECURE=_secure_session_cookie(),
 )
 
+@app.after_request
+def add_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Permissions-Policy",
+        "camera=(), microphone=(), geolocation=()"
+    )
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+
+    if request.path == url_for("login"):
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; "
+            "base-uri 'self'; "
+            "form-action 'self'; "
+            "frame-ancestors 'none'; "
+            "object-src 'none'; "
+            "script-src 'self'; "
+            "style-src 'self'; "
+            "img-src 'self' data:; "
+            "connect-src 'self'"
+        )
+
+    return response
+
+
 DATA_LOCK = threading.RLock()
+LOGIN_ATTEMPT_LOCK = threading.Lock()
+LOGIN_ATTEMPTS = {}
+LOGIN_ATTEMPT_LIMIT = 5
+LOGIN_ATTEMPT_WINDOW_SECONDS = 15 * 60
+
+
+def _login_throttle_key(configured_username):
+    message = f"admin-login:{configured_username.casefold()}".encode("utf-8")
+    secret = app.config["SECRET_KEY"]
+    if isinstance(secret, str):
+        secret = secret.encode("utf-8")
+    return hmac.new(secret, message, hashlib.sha256).hexdigest()
+
+
+def _local_login_throttle(key_digest):
+    now = time.monotonic()
+    with LOGIN_ATTEMPT_LOCK:
+        entry = LOGIN_ATTEMPTS.get(key_digest)
+        if not entry or now - entry["started_at"] >= LOGIN_ATTEMPT_WINDOW_SECONDS:
+            LOGIN_ATTEMPTS.pop(key_digest, None)
+            return None
+        if entry["attempts"] >= LOGIN_ATTEMPT_LIMIT:
+            return {
+                "attempts": entry["attempts"],
+                "retry_after": max(
+                    1,
+                    int(LOGIN_ATTEMPT_WINDOW_SECONDS - (now - entry["started_at"]))
+                )
+            }
+    return None
+
+
+def _record_local_login_failure(key_digest):
+    now = time.monotonic()
+    with LOGIN_ATTEMPT_LOCK:
+        entry = LOGIN_ATTEMPTS.get(key_digest)
+        if not entry or now - entry["started_at"] >= LOGIN_ATTEMPT_WINDOW_SECONDS:
+            entry = {"attempts": 0, "started_at": now}
+        entry["attempts"] += 1
+        LOGIN_ATTEMPTS[key_digest] = entry
+        return {
+            "attempts": entry["attempts"],
+            "retry_after": max(
+                1,
+                int(LOGIN_ATTEMPT_WINDOW_SECONDS - (now - entry["started_at"]))
+            )
+        }
+
+
+def _clear_local_login_failures(key_digest):
+    with LOGIN_ATTEMPT_LOCK:
+        LOGIN_ATTEMPTS.pop(key_digest, None)
+
+
+def _login_throttle_status(key_digest):
+    if database_enabled():
+        return DATABASE_STORE.get_login_throttle(key_digest)
+
+    if _is_production_environment():
+        raise DatabaseError(
+            "Shared login throttling requires DATABASE_URL in production"
+        )
+
+    return _local_login_throttle(key_digest)
+
+
+def _record_login_failure(key_digest):
+    if database_enabled():
+        return DATABASE_STORE.record_login_failure(key_digest)
+
+    if _is_production_environment():
+        raise DatabaseError(
+            "Shared login throttling requires DATABASE_URL in production"
+        )
+
+    return _record_local_login_failure(key_digest)
+
+
+def _clear_login_failures(key_digest):
+    if database_enabled():
+        DATABASE_STORE.clear_login_attempts(key_digest)
+    else:
+        _clear_local_login_failures(key_digest)
 
 
 class InvalidStoredDataError(ValueError):
     """Raised when a persisted JSON record fails server-side validation."""
 
 BASE_DIR = Path(__file__).resolve().parent
-PRODUCTS_FILE = BASE_DIR / "data" / "products.json"
-SALES_FILE = BASE_DIR / "data" / "sales.json"
+PRODUCTS_FILE = BASE_DIR / "data" / "products.json"  # Legacy import source only.
+SALES_FILE = BASE_DIR / "data" / "sales.json"  # Legacy import source only.
+JSON_STATE_FILE = BASE_DIR / "data" / "store.json"
+JSON_STATE_VERSION = 1
 DATABASE_STORE = PostgresStore()
 
 
@@ -101,11 +249,45 @@ def login_required(view):
     return wrapped
 
 
+@contextmanager
+def _json_store_lock():
+    """Serialize JSON data access across threads and separate OS processes."""
+    lock_path = JSON_STATE_FILE.with_suffix(JSON_STATE_FILE.suffix + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with open(lock_path, "a+b") as lock_file:
+        if os.name == "nt":
+            import msvcrt
+
+            lock_file.seek(0, os.SEEK_END)
+            if lock_file.tell() == 0:
+                lock_file.write(bytes([0]))
+                lock_file.flush()
+            lock_file.seek(0)
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 def data_locked(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
         with DATA_LOCK:
-            return view(*args, **kwargs)
+            if database_enabled():
+                return view(*args, **kwargs)
+            with _json_store_lock():
+                return view(*args, **kwargs)
 
     return wrapped
 
@@ -133,13 +315,45 @@ def login():
             "error": "Admin authentication is not configured"
         }), 503
 
-    if (
-        not isinstance(username, str)
-        or not isinstance(password, str)
-        or not secrets.compare_digest(username, configured_username)
-        or not check_password_hash(password_hash, password)
-    ):
+    throttle_key = _login_throttle_key(configured_username)
+
+    try:
+        throttle = _login_throttle_status(throttle_key)
+    except DatabaseError:
+        app.logger.exception("Login throttle storage is unavailable")
+        return jsonify({"error": "Login is temporarily unavailable"}), 503
+
+    if throttle and throttle["attempts"] >= LOGIN_ATTEMPT_LIMIT:
+        response = jsonify({"error": "Too many login attempts. Try again later."})
+        response.headers["Retry-After"] = str(max(1, throttle["retry_after"]))
+        return response, 429
+
+    valid_credentials = (
+        isinstance(username, str)
+        and isinstance(password, str)
+        and secrets.compare_digest(username, configured_username)
+        and check_password_hash(password_hash, password)
+    )
+
+    if not valid_credentials:
+        try:
+            failure = _record_login_failure(throttle_key)
+        except DatabaseError:
+            app.logger.exception("Unable to persist failed login attempt")
+            return jsonify({"error": "Login is temporarily unavailable"}), 503
+
+        if failure["attempts"] >= LOGIN_ATTEMPT_LIMIT:
+            response = jsonify({"error": "Too many login attempts. Try again later."})
+            response.headers["Retry-After"] = str(max(1, failure["retry_after"]))
+            return response, 429
+
         return jsonify({"error": "Invalid username or password"}), 401
+
+    try:
+        _clear_login_failures(throttle_key)
+    except DatabaseError:
+        app.logger.exception("Unable to clear successful login attempts")
+        return jsonify({"error": "Login is temporarily unavailable"}), 503
 
     session.clear()
     session["authenticated"] = True
@@ -162,28 +376,109 @@ def logout():
 # GENERAL HELPERS
 # --------------------------------------------------
 
+def _save_json_state(state):
+    """Persist products and sales as one atomically replaced JSON document."""
+    JSON_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=JSON_STATE_FILE.parent,
+            prefix=f".{JSON_STATE_FILE.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            json.dump(state, temporary_file, indent=4)
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+
+        os.replace(temporary_path, JSON_STATE_FILE)
+
+        if os.name != "nt":
+            directory_fd = os.open(JSON_STATE_FILE.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+    except Exception:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                app.logger.exception("Unable to remove temporary JSON state file")
+        raise
+
+
+def _load_json_state():
+    """Load canonical state, importing legacy split files once when necessary."""
+    if not JSON_STATE_FILE.exists():
+        if not PRODUCTS_FILE.exists():
+            raise FileNotFoundError(PRODUCTS_FILE)
+
+        with open(PRODUCTS_FILE, "r", encoding="utf-8") as file:
+            legacy_products = json.load(file)
+
+        if SALES_FILE.exists():
+            with open(SALES_FILE, "r", encoding="utf-8") as file:
+                legacy_sales = json.load(file)
+        else:
+            legacy_sales = []
+
+        state = {
+            "schema_version": JSON_STATE_VERSION,
+            "products": legacy_products,
+            "sales": legacy_sales,
+        }
+        _save_json_state(state)
+        return state
+
+    with open(JSON_STATE_FILE, "r", encoding="utf-8") as file:
+        state = json.load(file)
+
+    if not isinstance(state, dict):
+        raise InvalidStoredDataError("JSON state must be an object")
+    if state.get("schema_version") != JSON_STATE_VERSION:
+        raise InvalidStoredDataError("Unsupported JSON state version")
+    if not isinstance(state.get("products"), list):
+        raise InvalidStoredDataError("Product data must be a list")
+    if not isinstance(state.get("sales"), list):
+        raise InvalidStoredDataError("Sales data must be a list")
+
+    product_ids = set()
+    for product in state["products"]:
+        normalized_product, error = validate_product(product)
+        if error:
+            raise InvalidStoredDataError(error)
+        if normalized_product["id"] in product_ids:
+            raise InvalidStoredDataError("Duplicate product ID in product data")
+        product_ids.add(normalized_product["id"])
+
+    for sale in state["sales"]:
+        if not isinstance(sale, dict) or not isinstance(
+            sale.get("items", []), list
+        ):
+            raise InvalidStoredDataError("Invalid sales data record")
+
+    return state
+
+
 def read_products():
     if database_enabled():
         return DATABASE_STORE.list_products()
 
-    with open(PRODUCTS_FILE, "r", encoding="utf-8") as file:
-        products = json.load(file)
-
-    if not isinstance(products, list):
-        raise InvalidStoredDataError("Product data must be a list")
-
+    products = _load_json_state()["products"]
     normalized_products = []
     product_ids = set()
 
     for product in products:
         normalized_product, error = validate_product(product)
-
         if error:
             raise InvalidStoredDataError(error)
-
         if normalized_product["id"] in product_ids:
-            raise ValueError("Duplicate product ID in product data")
-
+            raise InvalidStoredDataError("Duplicate product ID in product data")
         product_ids.add(normalized_product["id"])
         normalized_products.append(normalized_product)
 
@@ -191,40 +486,28 @@ def read_products():
 
 
 def save_products(products):
-    temporary_file = PRODUCTS_FILE.with_suffix(".tmp")
-
-    with open(temporary_file, "w", encoding="utf-8") as file:
-        json.dump(products, file, indent=4)
-
-    temporary_file.replace(PRODUCTS_FILE)
+    state = _load_json_state()
+    state["products"] = products
+    _save_json_state(state)
 
 
 def read_sales():
     if database_enabled():
         return DATABASE_STORE.list_sales()
 
-    with open(SALES_FILE, "r", encoding="utf-8") as file:
-        sales = json.load(file)
-
-    if not isinstance(sales, list):
-        raise InvalidStoredDataError("Sales data must be a list")
-
+    sales = _load_json_state()["sales"]
     for sale in sales:
         if not isinstance(sale, dict) or not isinstance(
             sale.get("items", []), list
         ):
             raise InvalidStoredDataError("Invalid sales data record")
-
     return sales
 
 
 def save_sales(sales):
-    temporary_file = SALES_FILE.with_suffix(".tmp")
-
-    with open(temporary_file, "w", encoding="utf-8") as file:
-        json.dump(sales, file, indent=4)
-
-    temporary_file.replace(SALES_FILE)
+    state = _load_json_state()
+    state["sales"] = sales
+    _save_json_state(state)
 
 
 def validate_product(data):
@@ -239,14 +522,33 @@ def validate_product(data):
     if not isinstance(product_id, str) or not product_id.strip():
         return None, "Product ID is required"
 
+    product_id = product_id.strip()
+    if len(product_id) > 64:
+        return None, "Product ID cannot exceed 64 characters"
+
     if not isinstance(name, str) or not name.strip():
         return None, "Product name is required"
+
+    name = name.strip()
+    if len(name) > 120:
+        return None, "Product name cannot exceed 120 characters"
 
     if isinstance(price, bool) or not isinstance(price, (int, float)):
         return None, "Price must be a valid number"
 
     if not math.isfinite(price) or price < 0:
         return None, "Price must be a non-negative number"
+
+    try:
+        decimal_price = Decimal(str(price))
+    except (InvalidOperation, ValueError, TypeError):
+        return None, "Price must be a valid number"
+
+    if not decimal_price.is_finite() or decimal_price > Decimal("9999999999.99"):
+        return None, "Price exceeds the supported maximum"
+
+    if decimal_price != decimal_price.quantize(Decimal("0.01")):
+        return None, "Price cannot have more than two decimal places"
 
     if isinstance(quantity, bool) or not isinstance(quantity, int):
         return None, "Quantity must be a whole number"
@@ -255,9 +557,9 @@ def validate_product(data):
         return None, "Quantity cannot be negative"
 
     product = {
-        "id": product_id.strip(),
-        "name": name.strip(),
-        "price": round(price, 2),
+        "id": product_id,
+        "name": name,
+        "price": float(decimal_price.quantize(Decimal("0.01"))),
         "quantity": quantity
     }
 
@@ -318,6 +620,7 @@ def home():
 
 @app.route("/api/products", methods=["GET"])
 @login_required
+@data_locked
 def get_products():
     try:
         if database_enabled():
@@ -352,13 +655,36 @@ def get_products():
 
 @app.route("/api/sales", methods=["GET"])
 @login_required
+@data_locked
 def get_sales():
     try:
-        if database_enabled():
-            return jsonify(DATABASE_STORE.list_sales()), 200
+        try:
+            page = int(request.args.get("page", "1"))
+            page_size = int(request.args.get("page_size", "50"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "Page and page_size must be whole numbers"}), 400
 
-        sales = read_sales()
-        return jsonify(list(reversed(sales))), 200
+        if page < 1 or page_size < 1:
+            return jsonify({"error": "Page and page_size must be positive"}), 400
+
+        page_size = min(page_size, 100)
+
+        if database_enabled():
+            result = DATABASE_STORE.list_sales(page=page, page_size=page_size)
+            sales = result["sales"]
+            total = result["total"]
+        else:
+            all_sales = list(reversed(read_sales()))
+            total = len(all_sales)
+            start = (page - 1) * page_size
+            sales = all_sales[start:start + page_size]
+
+        response = jsonify(sales)
+        response.headers["X-Total-Count"] = str(total)
+        response.headers["X-Page"] = str(page)
+        response.headers["X-Page-Size"] = str(page_size)
+        response.headers["X-Total-Pages"] = str((total + page_size - 1) // page_size)
+        return response, 200
 
     except FileNotFoundError:
         return jsonify({
@@ -382,6 +708,7 @@ def get_sales():
 
 @app.route("/api/dashboard", methods=["GET"])
 @login_required
+@data_locked
 def get_dashboard():
     try:
         if database_enabled():
@@ -462,6 +789,7 @@ def get_dashboard():
 
 @app.route("/api/billing/calculate", methods=["POST"])
 @login_required
+@data_locked
 def calculate_bill():
     data = request.get_json(silent=True)
 
@@ -651,8 +979,9 @@ def checkout():
             return jsonify({"error": str(error)}), 400
 
     try:
-        products = read_products()
-        sales = read_sales()
+        state = _load_json_state()
+        products = state["products"]
+        sales = state["sales"]
 
         for existing_sale in sales:
             if existing_sale.get("idempotency_key") == idempotency_key:
@@ -801,34 +1130,11 @@ def checkout():
                 checkout_item["quantity"]
             )
 
-        # Keep original file contents for rollback.
-        original_products = read_products()
-        original_sales = list(sales)
-
-        # Save the transaction first.
+        # Persist the sale and all stock deductions in one atomic replacement.
         sales.append(sale_record)
-
-        try:
-            save_sales(sales)
-        except OSError:
-            return jsonify({
-                "error": "Unable to save transaction. Sale was not completed."
-            }), 500
-
-        # Save inventory. If it fails, restore the sales records.
-        try:
-            save_products(products)
-        except OSError:
-            try:
-                save_sales(original_sales)
-            except OSError:
-                app.logger.exception(
-                    "CRITICAL: Unable to roll back the saved sales record."
-                )
-
-            return jsonify({
-                "error": "Unable to update inventory. Please verify sales and stock records."
-            }), 500
+        state["products"] = products
+        state["sales"] = sales
+        _save_json_state(state)
 
         return jsonify({
             "message": "Bill finalized successfully",

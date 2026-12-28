@@ -56,6 +56,27 @@ CREATE INDEX IF NOT EXISTS sales_timestamp_idx ON sales (sale_timestamp DESC);
 """
 
 
+
+MIGRATIONS = (
+    (
+        1,
+        "Initial products and sales schema",
+        SCHEMA_SQL,
+    ),
+    (
+        2,
+        "Persistent admin login throttling",
+        """CREATE TABLE IF NOT EXISTS login_attempts (
+    key_digest TEXT PRIMARY KEY,
+    attempts INTEGER NOT NULL CHECK (attempts > 0),
+    window_started_at TIMESTAMPTZ NOT NULL
+);""",
+    ),
+)
+
+MIGRATION_LOCK_ID = 731948205
+
+
 class PostgresStore:
     def __init__(self, database_url=None):
         self.database_url = database_url or os.environ.get("DATABASE_URL")
@@ -75,25 +96,163 @@ class PostgresStore:
             ) from error
 
         try:
+            try:
+                connect_timeout = int(os.environ.get("DB_CONNECT_TIMEOUT", "5"))
+            except (TypeError, ValueError):
+                connect_timeout = 5
+            connect_timeout = max(1, min(connect_timeout, 15))
+
             return psycopg.connect(
                 database_url,
-                row_factory=dict_row
+                row_factory=dict_row,
+                connect_timeout=connect_timeout
             )
         except Exception as error:  # psycopg errors vary by server/config.
             raise DatabaseError("Unable to connect to the database") from error
 
     def _connection(self):
+        """Open a request connection without running schema DDL."""
+        return self._connect()
+
+    def migrate(self):
+        """Apply pending, versioned schema migrations explicitly.
+
+        Safe to run more than once. A PostgreSQL advisory transaction lock
+        serializes concurrent migration commands across deployment instances.
+        """
         connection = self._connect()
 
         try:
             with connection.cursor() as cursor:
-                cursor.execute(SCHEMA_SQL)
+                cursor.execute(
+                    "SELECT pg_advisory_xact_lock(%s)",
+                    (MIGRATION_LOCK_ID,)
+                )
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS schema_migrations (
+                        version INTEGER PRIMARY KEY,
+                        description TEXT NOT NULL,
+                        applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """
+                )
+                cursor.execute("SELECT version FROM schema_migrations")
+                applied_versions = {row["version"] for row in cursor.fetchall()}
+
+                newly_applied = []
+                for version, description, migration_sql in MIGRATIONS:
+                    if version in applied_versions:
+                        continue
+
+                    cursor.execute(migration_sql)
+                    cursor.execute(
+                        """
+                        INSERT INTO schema_migrations (version, description)
+                        VALUES (%s, %s)
+                        """,
+                        (version, description)
+                    )
+                    newly_applied.append(version)
+
             connection.commit()
-            return connection
+            return newly_applied
         except Exception as error:
             connection.rollback()
+            raise DatabaseError("Unable to apply database migrations") from error
+        finally:
             connection.close()
-            raise DatabaseError("Unable to initialize database schema") from error
+
+    def get_login_throttle(self, key_digest):
+        connection = self._connection()
+
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT attempts,
+                           GREATEST(
+                               0,
+                               CEIL(EXTRACT(EPOCH FROM (
+                                   window_started_at
+                                   + INTERVAL '15 minutes'
+                                   - CURRENT_TIMESTAMP
+                               )))
+                           )::INTEGER AS retry_after
+                    FROM login_attempts
+                    WHERE key_digest = %s
+                      AND window_started_at > CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                    """,
+                    (key_digest,)
+                )
+                row = cursor.fetchone()
+                return row
+        except Exception as error:
+            connection.rollback()
+            raise DatabaseError("Unable to check login attempt limit") from error
+        finally:
+            connection.close()
+
+    def record_login_failure(self, key_digest):
+        connection = self._connection()
+
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO login_attempts (
+                        key_digest, attempts, window_started_at
+                    )
+                    VALUES (%s, 1, CURRENT_TIMESTAMP)
+                    ON CONFLICT (key_digest) DO UPDATE
+                    SET attempts = CASE
+                            WHEN login_attempts.window_started_at
+                                 <= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                            THEN 1
+                            ELSE login_attempts.attempts + 1
+                        END,
+                        window_started_at = CASE
+                            WHEN login_attempts.window_started_at
+                                 <= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                            THEN CURRENT_TIMESTAMP
+                            ELSE login_attempts.window_started_at
+                        END
+                    RETURNING attempts,
+                              GREATEST(
+                                  1,
+                                  CEIL(EXTRACT(EPOCH FROM (
+                                      window_started_at
+                                      + INTERVAL '15 minutes'
+                                      - CURRENT_TIMESTAMP
+                                  )))
+                              )::INTEGER AS retry_after
+                    """,
+                    (key_digest,)
+                )
+                result = cursor.fetchone()
+            connection.commit()
+            return result
+        except Exception as error:
+            connection.rollback()
+            raise DatabaseError("Unable to record login attempt") from error
+        finally:
+            connection.close()
+
+    def clear_login_attempts(self, key_digest):
+        connection = self._connection()
+
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "DELETE FROM login_attempts WHERE key_digest = %s",
+                    (key_digest,)
+                )
+            connection.commit()
+        except Exception as error:
+            connection.rollback()
+            raise DatabaseError("Unable to clear login attempts") from error
+        finally:
+            connection.close()
 
     @staticmethod
     def _money(value):
@@ -108,17 +267,18 @@ class PostgresStore:
         return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     @staticmethod
-    def _sale_from_row(cursor, sale_row):
-        cursor.execute(
-            """
-            SELECT product_id, product_name, unit_price, quantity, line_total
-            FROM sale_items
-            WHERE bill_id = %s
-            ORDER BY id
-            """,
-            (sale_row["bill_id"],)
-        )
-        item_rows = cursor.fetchall()
+    def _sale_from_row(cursor, sale_row, item_rows=None):
+        if item_rows is None:
+            cursor.execute(
+                """
+                SELECT product_id, product_name, unit_price, quantity, line_total
+                FROM sale_items
+                WHERE bill_id = %s
+                ORDER BY id
+                """,
+                (sale_row["bill_id"],)
+            )
+            item_rows = cursor.fetchall()
 
         return {
             "bill_id": sale_row["bill_id"],
@@ -255,20 +415,52 @@ class PostgresStore:
         finally:
             connection.close()
 
-    def list_sales(self):
+    def list_sales(self, page=1, page_size=50):
+        page = max(1, int(page))
+        page_size = max(1, min(int(page_size), 100))
+        offset = (page - 1) * page_size
         connection = self._connection()
 
         try:
             with connection.cursor() as cursor:
+                cursor.execute("SELECT COUNT(*) AS total FROM sales")
+                total = cursor.fetchone()["total"]
+
                 cursor.execute(
                     """
                     SELECT *
                     FROM sales
                     ORDER BY sale_timestamp DESC, bill_id DESC
-                    """
+                    LIMIT %s OFFSET %s
+                    """,
+                    (page_size, offset)
                 )
                 rows = cursor.fetchall()
-                return [self._sale_from_row(cursor, row) for row in rows]
+
+                items_by_bill = {row["bill_id"]: [] for row in rows}
+                if rows:
+                    bill_ids = list(items_by_bill)
+                    placeholders = ", ".join(["%s"] * len(bill_ids))
+                    cursor.execute(
+                        f"""
+                        SELECT bill_id, product_id, product_name,
+                               unit_price, quantity, line_total
+                        FROM sale_items
+                        WHERE bill_id IN ({placeholders})
+                        ORDER BY bill_id, id
+                        """,
+                        tuple(bill_ids)
+                    )
+                    for item in cursor.fetchall():
+                        items_by_bill[item["bill_id"]].append(item)
+
+                return {
+                    "sales": [
+                        self._sale_from_row(cursor, row, items_by_bill[row["bill_id"]])
+                        for row in rows
+                    ],
+                    "total": total,
+                }
         finally:
             connection.close()
 
@@ -503,3 +695,16 @@ class PostgresStore:
             raise DatabaseError("Unable to complete checkout") from error
         finally:
             connection.close()
+
+
+if __name__ == "__main__":
+    import sys
+
+    if len(sys.argv) != 2 or sys.argv[1] != "migrate":
+        raise SystemExit("Usage: python database.py migrate")
+
+    applied = PostgresStore().migrate()
+    if applied:
+        print("Applied database migration(s): " + ", ".join(map(str, applied)))
+    else:
+        print("Database schema is already up to date.")

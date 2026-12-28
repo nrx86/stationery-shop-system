@@ -45,10 +45,28 @@ const dashboardLowStockCount = document.getElementById("dashboard-low-stock-coun
 const dashboardMessage = document.getElementById("dashboard-message");
 const salesHistoryList = document.getElementById("sales-history-list");
 const salesMessage = document.getElementById("sales-message");
+const salesPreviousButton = document.getElementById("sales-previous-page");
+const salesNextButton = document.getElementById("sales-next-page");
+const salesPageLabel = document.getElementById("sales-page-label");
+let salesHistoryPage = 1;
+let salesHistoryTotalPages = 1;
+
+salesPreviousButton?.addEventListener("click", () => {
+    if (salesHistoryPage > 1) {
+        loadSalesHistory(salesHistoryPage - 1);
+    }
+});
+
+salesNextButton?.addEventListener("click", () => {
+    if (salesHistoryPage < salesHistoryTotalPages) {
+        loadSalesHistory(salesHistoryPage + 1);
+    }
+});
 
 // Billing
 const billingSearchInput = document.getElementById("billing-search-input");
 const billingProductList = document.getElementById("billing-product-list");
+const billingResultsCount = document.getElementById("billing-results-count");
 const billingCartItems = document.getElementById("billing-cart-items");
 
 const billSubtotal = document.getElementById("bill-subtotal");
@@ -167,6 +185,7 @@ async function loadProducts() {
         if (sortedProducts.length === 0) {
 
             const row = document.createElement("tr");
+            row.classList.add("inventory-empty-row");
             const cell = document.createElement("td");
 
             cell.colSpan = 6;
@@ -181,27 +200,45 @@ async function loadProducts() {
         sortedProducts.forEach(product => {
 
             const row = document.createElement("tr");
+            row.classList.add("inventory-row");
 
             const idCell = document.createElement("td");
+            idCell.dataset.label = "Product ID";
             idCell.textContent = product.id;
 
             const nameCell = document.createElement("td");
+            nameCell.dataset.label = "Product name";
             nameCell.textContent = product.name;
 
             const priceCell = document.createElement("td");
+            priceCell.dataset.label = "Unit price";
             priceCell.textContent = formatCurrency(product.price);
 
             const quantityCell = document.createElement("td");
+            quantityCell.dataset.label = "Available stock";
+            quantityCell.classList.add("stock-quantity");
             quantityCell.textContent = product.quantity;
 
             const statusCell = document.createElement("td");
+            statusCell.dataset.label = "Stock status";
+            const stockBadge = document.createElement("span");
+            const stockQuantity = Number(product.quantity);
+            stockBadge.classList.add("stock-badge");
 
-            statusCell.textContent =
-                Number(product.quantity) > 0
-                    ? "In Stock"
-                    : "Out of Stock";
+            if (stockQuantity <= 0) {
+                stockBadge.classList.add("stock-badge--out");
+                stockBadge.textContent = "Out of stock";
+            } else if (stockQuantity <= 10) {
+                stockBadge.classList.add("stock-badge--low");
+                stockBadge.textContent = "Low stock";
+            } else {
+                stockBadge.classList.add("stock-badge--in");
+                stockBadge.textContent = "In stock";
+            }
+            statusCell.appendChild(stockBadge);
 
             const actionsCell = document.createElement("td");
+            actionsCell.dataset.label = "Actions";
             actionsCell.classList.add("actions-cell");
 
             // Edit button
@@ -590,13 +627,29 @@ function historicalSaleItemCount(sale) {
 }
 
 
-async function loadSalesHistory() {
+async function loadSalesHistory(page = salesHistoryPage) {
     try {
-        const response = await fetch("/api/sales");
+        const response = await fetch(`/api/sales?page=${page}&page_size=50`);
         const sales = await response.json();
 
         if (!response.ok || !Array.isArray(sales)) {
             throw new Error(sales.error || "Unable to load sales history.");
+        }
+
+        salesHistoryPage = Number(response.headers.get("X-Page")) || page;
+        salesHistoryTotalPages = Number(response.headers.get("X-Total-Pages")) || 1;
+
+        if (salesPreviousButton) {
+            salesPreviousButton.disabled = salesHistoryPage <= 1;
+        }
+        if (salesNextButton) {
+            salesNextButton.disabled = salesHistoryPage >= salesHistoryTotalPages;
+        }
+        if (salesPageLabel) {
+            const total = Number(response.headers.get("X-Total-Count")) || 0;
+            salesPageLabel.textContent = total === 0
+                ? "No transactions"
+                : `Page ${salesHistoryPage} of ${salesHistoryTotalPages} · ${total} transactions`;
         }
 
         salesHistoryList.replaceChildren();
@@ -605,7 +658,7 @@ async function loadSalesHistory() {
             const row = document.createElement("tr");
             const cell = document.createElement("td");
             cell.colSpan = 6;
-            cell.textContent = "No completed sales yet.";
+            cell.textContent = "No completed sales on this page.";
             row.appendChild(cell);
             salesHistoryList.appendChild(row);
             return;
@@ -735,85 +788,69 @@ function renderBillingProducts() {
     billingProductList.replaceChildren();
 
     const filteredProducts = billingProducts.filter(product => {
-
         const name = String(product.name).toLowerCase();
-
         const id = String(product.id).toLowerCase();
 
-        return (
-            name.includes(searchTerm) ||
-            id.includes(searchTerm)
-        );
-
+        return name.includes(searchTerm) || id.includes(searchTerm);
     });
 
+    billingResultsCount.textContent =
+        `${filteredProducts.length} matching product${filteredProducts.length === 1 ? "" : "s"}`;
+
     if (filteredProducts.length === 0) {
-
-        billingProductList.textContent =
-            "No matching products found.";
-
+        billingProductList.textContent = "No matching products found.";
         return;
     }
 
     filteredProducts.forEach(product => {
-
         const productCard = document.createElement("div");
-
         productCard.className = "billing-product-card";
+        productCard.setAttribute("role", "listitem");
 
         const details = document.createElement("div");
-
         const name = document.createElement("h3");
-
         name.textContent = product.name;
 
         const id = document.createElement("p");
-
         id.className = "product-id";
-
         id.textContent = `Product ID: ${product.id}`;
 
         const price = document.createElement("p");
-
+        price.className = "product-price";
         price.textContent = formatCurrency(product.price);
 
+        const available = Number(product.quantity);
         const stock = document.createElement("small");
+        stock.className = "product-stock";
 
-        stock.textContent = `Available: ${product.quantity}`;
+        if (available <= 0) {
+            stock.classList.add("product-stock--out");
+            stock.textContent = "Out of stock";
+        } else if (available <= 10) {
+            stock.classList.add("product-stock--low");
+            stock.textContent = `Low stock · ${available} available`;
+        } else {
+            stock.textContent = `${available} available`;
+        }
 
-        details.append(
-            name,
-            id,
-            price,
-            stock
-        );
+        details.append(name, id, price, stock);
 
-        // Add to cart button.
         const addButton = document.createElement("button");
-
         addButton.type = "button";
-
         addButton.className = "add-to-cart-btn";
-
-        addButton.textContent = "Add";
-
-        addButton.disabled = Number(product.quantity) <= 0;
-
-        addButton.addEventListener("click", () => {
-
-            addToCart(product);
-
-        });
-
-        productCard.append(
-            details,
-            addButton
+        addButton.textContent = available <= 0 ? "Unavailable" : "Add";
+        addButton.disabled = available <= 0;
+        addButton.setAttribute(
+            "aria-label",
+            available <= 0
+                ? `${product.name} is out of stock`
+                : `Add ${product.name} to current order`
         );
+        addButton.addEventListener("click", () => addToCart(product));
 
+        productCard.append(details, addButton);
         billingProductList.appendChild(productCard);
-
     });
-
 }
 
 
@@ -1055,6 +1092,7 @@ function renderCart() {
         const cartItem = document.createElement("div");
 
         cartItem.className = "cart-item";
+        cartItem.setAttribute("role", "listitem");
 
         const details = document.createElement("div");
 
@@ -1099,7 +1137,9 @@ function renderCart() {
         // Current quantity.
         const quantity = document.createElement("span");
 
+        quantity.className = "cart-quantity";
         quantity.textContent = item.quantity;
+        quantity.setAttribute("aria-label", "Quantity for " + item.name);
 
         // Increase quantity.
         const increaseBtn = document.createElement("button");
@@ -1203,81 +1243,137 @@ function generateReceipt(bill) {
 
     receiptContent.replaceChildren();
 
+    const paper = document.createElement("article");
+    paper.className = "receipt-paper";
+
+    const header = document.createElement("header");
+    header.className = "receipt-header";
+
+    const mark = document.createElement("span");
+    mark.className = "receipt-brand-mark";
+    mark.textContent = "S.";
+
     const heading = document.createElement("h2");
     heading.textContent = "STATIONERY SHOP";
 
     const subtitle = document.createElement("p");
+    subtitle.className = "receipt-kicker";
     subtitle.textContent = "SALES RECEIPT";
 
-    const divider = document.createElement("hr");
+    header.append(mark, heading, subtitle);
 
-    const billId = document.createElement("p");
-    billId.textContent = `Bill ID: ${bill.bill_id}`;
+    const metadata = document.createElement("dl");
+    metadata.className = "receipt-meta";
 
-    const timestamp = document.createElement("p");
+    const addMeta = (label, value) => {
+        const item = document.createElement("div");
+        item.className = "receipt-meta-item";
+
+        const term = document.createElement("dt");
+        term.textContent = label;
+
+        const detail = document.createElement("dd");
+        detail.textContent = String(value ?? "—");
+
+        item.append(term, detail);
+        metadata.appendChild(item);
+    };
 
     const billDate = new Date(bill.timestamp);
+    const formattedDate = Number.isNaN(billDate.getTime())
+        ? bill.timestamp
+        : billDate.toLocaleString();
 
-    timestamp.textContent = `Date: ${
-        Number.isNaN(billDate.getTime())
-            ? bill.timestamp
-            : billDate.toLocaleString()
-    }`;
+    addMeta("Bill ID", bill.bill_id);
+    addMeta("Date", formattedDate);
+    addMeta("Payment", bill.payment_method);
 
-    const payment = document.createElement("p");
-    payment.textContent = `Payment Method: ${bill.payment_method}`;
+    const itemsSection = document.createElement("section");
+    itemsSection.className = "receipt-items";
 
     const itemsHeading = document.createElement("h3");
-    itemsHeading.textContent = "Purchased Items";
+    itemsHeading.textContent = "Purchased items";
 
-    const itemsContainer = document.createElement("div");
+    const table = document.createElement("table");
+    table.className = "receipt-items-table";
+    table.setAttribute("aria-label", "Purchased items");
 
-    bill.items.forEach(item => {
+    const tableHead = document.createElement("thead");
+    const headerRow = document.createElement("tr");
 
-        const itemRow = document.createElement("p");
-
-        itemRow.textContent =
-            `${item.product_name} — ${item.quantity} × ${formatCurrency(item.unit_price)} = ${formatCurrency(item.line_total)}`;
-
-        itemsContainer.appendChild(itemRow);
-
+    ["Item", "Qty", "Unit price", "Amount"].forEach(label => {
+        const cell = document.createElement("th");
+        cell.scope = "col";
+        cell.textContent = label;
+        headerRow.appendChild(cell);
     });
 
-    const summaryDivider = document.createElement("hr");
+    tableHead.appendChild(headerRow);
 
-    const subtotal = document.createElement("p");
-    subtotal.textContent =
-        `Subtotal: ${formatCurrency(bill.subtotal)}`;
+    const tableBody = document.createElement("tbody");
 
-    const discount = document.createElement("p");
-    discount.textContent =
-        `Discount: ${formatCurrency(bill.discount_amount)}`;
+    bill.items.forEach(item => {
+        const row = document.createElement("tr");
 
-    const total = document.createElement("h3");
-    total.textContent =
-        `TOTAL: ${formatCurrency(bill.total)}`;
+        const itemName = document.createElement("td");
+        itemName.className = "receipt-item-name";
+        itemName.textContent = item.product_name;
 
-    const footerDivider = document.createElement("hr");
+        const quantity = document.createElement("td");
+        quantity.className = "receipt-number";
+        quantity.textContent = String(item.quantity);
 
+        const unitPrice = document.createElement("td");
+        unitPrice.className = "receipt-number";
+        unitPrice.textContent = formatCurrency(item.unit_price);
+
+        const lineTotal = document.createElement("td");
+        lineTotal.className = "receipt-number";
+        lineTotal.textContent = formatCurrency(item.line_total);
+
+        row.append(itemName, quantity, unitPrice, lineTotal);
+        tableBody.appendChild(row);
+    });
+
+    table.append(tableHead, tableBody);
+    itemsSection.append(itemsHeading, table);
+
+    const totals = document.createElement("section");
+    totals.className = "receipt-totals";
+    totals.setAttribute("aria-label", "Bill totals");
+
+    const addTotal = (label, value, className = "") => {
+        const row = document.createElement("div");
+        row.className = "receipt-total-row";
+        if (className) row.classList.add(className);
+
+        const name = document.createElement("span");
+        name.textContent = label;
+
+        const amount = document.createElement("strong");
+        amount.textContent = formatCurrency(value);
+
+        row.append(name, amount);
+        totals.appendChild(row);
+    };
+
+    addTotal("Subtotal", bill.subtotal);
+    addTotal("Discount", bill.discount_amount);
+    addTotal("Total paid", bill.total, "receipt-total-row--grand");
+
+    const footer = document.createElement("footer");
+    footer.className = "receipt-footer";
+
+    const divider = document.createElement("hr");
     const thankYou = document.createElement("p");
-    thankYou.textContent = "Thank you for shopping with us!";
+    thankYou.textContent = "Thank you for shopping with us.";
 
-    receiptContent.append(
-        heading,
-        subtitle,
-        divider,
-        billId,
-        timestamp,
-        payment,
-        itemsHeading,
-        itemsContainer,
-        summaryDivider,
-        subtotal,
-        discount,
-        total,
-        footerDivider,
-        thankYou
-    );
+    const note = document.createElement("small");
+    note.textContent = "Please retain this receipt for your records.";
+
+    footer.append(divider, thankYou, note);
+    paper.append(header, metadata, itemsSection, totals, footer);
+    receiptContent.appendChild(paper);
 
     receiptSection.hidden = false;
 
@@ -1289,7 +1385,6 @@ function generateReceipt(bill) {
         behavior: prefersReducedMotion ? "auto" : "smooth",
         block: "nearest"
     });
-
 }
 
 
@@ -1533,7 +1628,7 @@ function printReceipt() {
                     font-family: Arial, sans-serif;
                     color: #222;
                     background: #fff;
-                    max-width: 420px;
+                    max-width: 640px;
                     margin: 30px auto;
                     padding: 20px;
                 }
@@ -1563,6 +1658,101 @@ function printReceipt() {
                     border: none;
                     border-top: 1px dashed #777;
                     margin: 15px 0;
+                }
+
+
+                .receipt-paper {
+                    max-width: 640px;
+                    margin: 0 auto;
+                    padding: 28px;
+                    border: 1px solid #ddd2c1;
+                    background: #fffdf8;
+                    color: #252a31;
+                }
+                .receipt-header { text-align: center; }
+                .receipt-brand-mark {
+                    display: inline-grid;
+                    place-items: center;
+                    width: 34px;
+                    height: 34px;
+                    border: 1px solid #b58b5a;
+                    color: #8d6b42;
+                    font: 22px Georgia, serif;
+                }
+                .receipt-kicker {
+                    color: #8d6b42;
+                    font-size: 10px;
+                    font-weight: 700;
+                    letter-spacing: 1.6px;
+                }
+                .receipt-meta {
+                    display: grid;
+                    grid-template-columns: repeat(3, minmax(0, 1fr));
+                    gap: 12px;
+                    margin: 22px 0;
+                    padding: 14px;
+                    background: #f3eee3;
+                }
+                .receipt-meta-item dt {
+                    color: #77766f;
+                    font-size: 9px;
+                    font-weight: 700;
+                    text-transform: uppercase;
+                }
+                .receipt-meta-item dd {
+                    margin: 4px 0 0;
+                    font-size: 11px;
+                    overflow-wrap: anywhere;
+                }
+                .receipt-items-table {
+                    width: 100%;
+                    border-collapse: collapse;
+                    table-layout: fixed;
+                }
+                .receipt-items-table th,
+                .receipt-items-table td {
+                    padding: 9px 5px;
+                    border-bottom: 1px solid #e2daca;
+                    font-size: 11px;
+                    text-align: left;
+                    overflow-wrap: anywhere;
+                }
+                .receipt-items-table th {
+                    color: #77766f;
+                    font-size: 9px;
+                    text-transform: uppercase;
+                }
+                .receipt-items-table th:first-child,
+                .receipt-items-table td:first-child { width: 42%; }
+                .receipt-number { text-align: right !important; }
+                .receipt-totals {
+                    width: min(100%, 280px);
+                    margin: 20px 0 0 auto;
+                }
+                .receipt-total-row {
+                    display: flex;
+                    justify-content: space-between;
+                    gap: 16px;
+                    padding: 6px 0;
+                    font-size: 12px;
+                }
+                .receipt-total-row--grand {
+                    margin-top: 7px;
+                    padding-top: 12px;
+                    border-top: 1px solid #b58b5a;
+                    font-size: 16px;
+                    font-weight: 700;
+                }
+                .receipt-footer {
+                    margin-top: 24px;
+                    text-align: center;
+                }
+                .receipt-footer small { color: #77766f; }
+                @media (max-width: 520px) {
+                    .receipt-paper { padding: 18px 12px; }
+                    .receipt-meta { grid-template-columns: 1fr; gap: 8px; }
+                    .receipt-items-table th,
+                    .receipt-items-table td { padding: 8px 3px; font-size: 10px; }
                 }
 
                 @media print {

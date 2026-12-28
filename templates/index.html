@@ -6,9 +6,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token }}">
 
-    <title>Stationery Shop | Management System</title>
+    <title>Stationery Shop | Shop Desk</title>
 
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/midnight-paper.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/motion.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/motion-template.css') }}">
 </head>
 
 <body>
@@ -20,7 +23,7 @@
         </div>
 
         <div class="topbar-actions">
-            <span class="system-label">SHOP MANAGEMENT SYSTEM</span>
+            <span class="system-label">STAFF WORKSPACE</span>
             <button type="button" id="logout-btn" class="secondary-btn">Log out</button>
         </div>
     </header>
@@ -60,7 +63,7 @@
                     <h1>Dashboard</h1>
                     <p class="subtitle">A quick view of sales and inventory performance.</p>
                 </div>
-                <div class="date-label">PAPER &amp; LEDGER</div>
+                <div class="date-label">MIDNIGHT PAPER</div>
             </section>
 
             <section class="dashboard-grid" aria-label="Shop summary">
@@ -110,7 +113,7 @@
                     </div>
 
                     <div class="inventory-actions">
-                        <span id="product-count">Loading products...</span>
+                        <span id="product-count" role="status" aria-live="polite">Loading products...</span>
 
                         <button id="add-product-btn" class="primary-btn">
                             + Add Product
@@ -118,8 +121,9 @@
                     </div>
                 </div>
 
-                <div class="table-wrapper">
-                    <table>
+                <p class="table-scroll-hint" id="inventory-scroll-hint">Swipe horizontally to view all columns.</p>
+                <div class="table-wrapper" role="region" aria-label="Product inventory table" tabindex="0" aria-describedby="inventory-scroll-hint">
+                    <table aria-label="Product inventory">
                         <thead>
                             <tr>
                                 <th>PRODUCT ID</th>
@@ -141,7 +145,7 @@
 
             </section>
 
-            <section id="product-form-section" class="product-form-section" hidden>
+            <section id="product-form-section" class="product-form-section" aria-labelledby="form-title" hidden>
 
                 <div class="section-heading">
                     <div>
@@ -156,12 +160,12 @@
 
                     <div class="form-group">
                         <label for="product-id">Product ID</label>
-                        <input type="text" id="product-id" name="id" placeholder="Example: P006" required>
+                        <input type="text" id="product-id" name="id" maxlength="64" autocomplete="off" placeholder="Example: P006" required>
                     </div>
 
                     <div class="form-group">
                         <label for="product-name">Product Name</label>
-                        <input type="text" id="product-name" name="name" placeholder="Enter product name" required>
+                        <input type="text" id="product-name" name="name" maxlength="120" placeholder="Enter product name" required>
                     </div>
 
                     <div class="form-group">
@@ -218,15 +222,16 @@
                         </div>
                     </div>
 
-                    <div class="billing-search">
+                    <div class="billing-search" role="search">
                         <label for="billing-search-input">
                             Search products
                         </label>
 
-                        <input type="search" id="billing-search-input" placeholder="Search by product name or ID">
+                        <input type="search" id="billing-search-input" aria-controls="billing-product-list" autocomplete="off" placeholder="Search by product name or ID">
                     </div>
 
-                    <div id="billing-product-list">
+                    <p id="billing-results-count" class="billing-results-count" role="status" aria-live="polite" aria-atomic="true"></p>
+                    <div id="billing-product-list" role="list" aria-label="Available products">
                         <p>Products will appear here.</p>
                     </div>
                 </div>
@@ -240,7 +245,7 @@
                         </div>
                     </div>
 
-                    <div id="billing-cart-items">
+                    <div id="billing-cart-items" role="list" aria-label="Current order items" aria-live="polite">
                         <p>No products added yet.</p>
                     </div>
 
@@ -279,7 +284,7 @@
 
                         <div class="summary-row total-row">
                             <span>Final Payable</span>
-                            <strong id="bill-total">₹0.00</strong>
+                            <strong id="bill-total" aria-live="polite" aria-atomic="true">₹0.00</strong>
                         </div>
 
                         <div class="payment-section">
@@ -298,7 +303,7 @@
 
                         <p id="billing-message" role="status" aria-live="polite"></p>
 
-                        <button type="button" id="finalize-bill-btn" class="primary-btn" disabled>
+                        <button type="button" id="finalize-bill-btn" class="primary-btn" aria-describedby="billing-message" disabled>
                             Finalize Bill
                         </button>
                         </div>
@@ -309,7 +314,7 @@
                                 Completed receipt
                             </h2>
 
-                            <div id="receipt-content">
+                            <div id="receipt-content" role="status" aria-live="polite" aria-atomic="true">
                             </div>
 
                             <button type="button" id="print-receipt-btn" class="secondary-btn">
@@ -334,8 +339,9 @@
             </section>
 
             <section class="sales-history-section">
-                <div class="table-wrapper">
-                    <table>
+                <p class="sales-scroll-hint" id="sales-scroll-hint">Swipe horizontally to view all transactions.</p>
+                <div class="table-wrapper sales-table-wrapper" role="region" aria-label="Sales history table" tabindex="0" aria-describedby="sales-scroll-hint">
+                    <table aria-label="Sales history">
                         <thead>
                             <tr>
                                 <th>BILL ID</th>
@@ -351,6 +357,11 @@
                         </tbody>
                     </table>
                 </div>
+                <div class="sales-pagination" aria-label="Sales history pagination">
+                    <button type="button" id="sales-previous-page" class="secondary-btn" disabled>Previous</button>
+                    <span id="sales-page-label" aria-live="polite">Loading transactions…</span>
+                    <button type="button" id="sales-next-page" class="secondary-btn" disabled>Next</button>
+                </div>
                 <p id="sales-message" role="status" aria-live="polite"></p>
             </section>
         </section>
@@ -362,7 +373,9 @@
         <p>Stationery Shop Management System</p>
     </footer>
 
-    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/motion.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/motion-template.js') }}" defer></script>
 
 </body>
 
