@@ -117,6 +117,94 @@ def read_test_state(state_file):
 def write_test_state(state_file, state):
     state_file.write_text(json.dumps(state), encoding="utf-8")
 
+def _increment_json_state_in_process(state_path, iterations):
+    import time
+    from pathlib import Path
+    import app as app_module
+
+    app_module.JSON_STATE_FILE = Path(state_path)
+    for _ in range(iterations):
+        with app_module._json_store_lock():
+            state = app_module._load_json_state()
+            current = state.get("counter", 0)
+            time.sleep(0.005)
+            state["counter"] = current + 1
+            app_module._save_json_state(state)
+
+
+def test_legacy_json_files_are_imported_once(client, tmp_path, monkeypatch):
+    products_file = tmp_path / "products.json"
+    sales_file = tmp_path / "sales.json"
+    state_file = tmp_path / "store.json"
+    products_file.write_text(json.dumps([{
+        "id": "P009", "name": "Legacy Pen", "price": 12.5, "quantity": 8
+    }]), encoding="utf-8")
+    sales_file.write_text(json.dumps([{
+        "bill_id": "LEGACY-1", "items": [], "total": "12.50"
+    }]), encoding="utf-8")
+
+    monkeypatch.setattr("app.PRODUCTS_FILE", products_file)
+    monkeypatch.setattr("app.SALES_FILE", sales_file)
+    monkeypatch.setattr("app.JSON_STATE_FILE", state_file)
+
+    response = client.get("/api/products")
+    assert response.status_code == 200
+    state = read_test_state(state_file)
+    assert state["products"][0]["id"] == "P009"
+    assert state["sales"][0]["bill_id"] == "LEGACY-1"
+
+    # Legacy files remain untouched; the canonical file wins on later reads.
+    products_file.write_text("[]", encoding="utf-8")
+    assert client.get("/api/products").get_json()[0]["id"] == "P009"
+
+
+def test_atomic_json_write_failure_preserves_previous_state(
+    client, tmp_path, monkeypatch
+):
+    state_file = create_test_products(tmp_path, monkeypatch)
+    original = read_test_state(state_file)
+
+    def fail_replace(source, destination):
+        raise OSError("Simulated atomic replace failure")
+
+    monkeypatch.setattr("app.os.replace", fail_replace)
+    with pytest.raises(OSError, match="Simulated atomic replace failure"):
+        from app import _save_json_state
+        changed = dict(original)
+        changed["sales"] = [{"bill_id": "SHOULD-NOT-COMMIT", "items": []}]
+        _save_json_state(changed)
+
+    assert read_test_state(state_file) == original
+    assert list(tmp_path.glob(".store.json.*.tmp")) == []
+
+
+def test_json_file_lock_serializes_separate_processes(tmp_path, monkeypatch):
+    import multiprocessing
+
+    state_file = tmp_path / "store.json"
+    state_file.write_text(json.dumps({
+        "schema_version": 1,
+        "products": [],
+        "sales": [],
+        "counter": 0,
+    }), encoding="utf-8")
+
+    context = multiprocessing.get_context("spawn")
+    processes = [
+        context.Process(
+            target=_increment_json_state_in_process,
+            args=(str(state_file), 8),
+        )
+        for _ in range(2)
+    ]
+    for process in processes:
+        process.start()
+    for process in processes:
+        process.join(timeout=20)
+        assert process.exitcode == 0
+
+    assert read_test_state(state_file)["counter"] == 16
+
 
 
 def test_add_product(client, tmp_path, monkeypatch):
