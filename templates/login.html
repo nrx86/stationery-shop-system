@@ -13,7 +13,7 @@
     <p class="eyebrow">STAFF SIGN IN</p>
     <h1>Welcome back.</h1>
     <p class="intro">Sign in to manage stock, prepare bills and review shop sales.</p>
-    <form id="login-form">
+    <form id="login-form" data-login-url="{{ url_for('login') }}" data-home-url="{{ url_for('home') }}">
       <label for="username">Username</label>
       <input id="username" name="username" autocomplete="username" required>
       <label for="password">Password</label>
