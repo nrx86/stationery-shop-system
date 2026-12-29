@@ -18,7 +18,7 @@ def client(monkeypatch):
 
     with app.test_client() as test_client:
         response = test_client.post(
-            "/login",
+            "/admin/login",
             json={
                 "username": "admin",
                 "password": "test-password"
@@ -698,7 +698,7 @@ def test_login_rejects_invalid_credentials(monkeypatch):
 
     with app.test_client() as unauthenticated_client:
         response = unauthenticated_client.post(
-            "/login",
+            "/admin/login",
             json={
                 "username": "admin",
                 "password": "wrong-password"
@@ -1003,13 +1003,13 @@ def test_login_locks_after_five_failed_attempts(monkeypatch):
     with app.test_client() as unauthenticated_client:
         for attempt in range(4):
             response = unauthenticated_client.post(
-                "/login",
+                "/admin/login",
                 json={"username": "admin", "password": "wrong-password"}
             )
             assert response.status_code == 401
 
         response = unauthenticated_client.post(
-            "/login",
+            "/admin/login",
             json={"username": "admin", "password": "wrong-password"}
         )
 
@@ -1028,7 +1028,7 @@ def test_login_throttle_cannot_be_bypassed_by_changing_submitted_username(monkey
     with app.test_client() as unauthenticated_client:
         for username in ("first", "second", "third", "fourth", "fifth"):
             response = unauthenticated_client.post(
-                "/login",
+                "/admin/login",
                 json={"username": username, "password": "wrong-password"}
             )
 
@@ -1045,11 +1045,11 @@ def test_successful_login_clears_local_failed_attempts(monkeypatch):
 
     with app.test_client() as unauthenticated_client:
         failed = unauthenticated_client.post(
-            "/login",
+            "/admin/login",
             json={"username": "admin", "password": "wrong-password"}
         )
         success = unauthenticated_client.post(
-            "/login",
+            "/admin/login",
             json={"username": "admin", "password": "test-password"}
         )
 
@@ -1069,7 +1069,7 @@ def test_production_login_throttle_fails_closed_without_shared_database(monkeypa
 
     with app.test_client() as unauthenticated_client:
         response = unauthenticated_client.post(
-            "/login",
+            "/admin/login",
             json={"username": "admin", "password": "wrong-password"}
         )
 
@@ -1204,16 +1204,17 @@ def test_customer_registration_creates_persistent_local_account(client, tmp_path
         "confirm_password": "correct-horse-battery",
     })
     assert response.status_code == 302
-    assert response.headers["Location"].endswith("/account")
+    assert response.headers["Location"].endswith("/admin")
     with customer.session_transaction() as session:
         assert session["role"] == "customer"
         assert session["customer_name"] == "Aarav"
         assert "authenticated" not in session
 
     account = customer.get("/account")
-    assert account.status_code == 200
-    assert b"Aarav" in account.data
-    assert b"aarav@example.com" in account.data
+    assert account.status_code == 302
+    assert account.headers["Location"].endswith("/admin")
+    workspace = customer.get("/admin")
+    assert workspace.status_code == 200
 
     stored = json.loads((tmp_path / "customers.json").read_text(encoding="utf-8"))
     assert len(stored) == 1
@@ -1246,10 +1247,10 @@ def test_customer_can_sign_in_again_with_same_password(client, tmp_path, monkeyp
         "password": "correct-horse-battery",
     })
     assert response.status_code == 302
-    assert response.headers["Location"].endswith("/account")
+    assert response.headers["Location"].endswith("/admin")
 
 
-def test_customer_session_cannot_access_admin_workspace_or_apis(client, tmp_path, monkeypatch):
+def test_customer_session_enters_its_private_workspace(client, tmp_path, monkeypatch):
     import app as app_module
 
     monkeypatch.setattr(app_module, "CUSTOMERS_FILE", tmp_path / "customers.json")
@@ -1274,10 +1275,10 @@ def test_customer_session_cannot_access_admin_workspace_or_apis(client, tmp_path
     })
 
     admin_page = customer.get("/admin")
-    assert admin_page.status_code == 302
-    assert admin_page.headers["Location"].endswith("/login")
+    assert admin_page.status_code == 200
     api_response = customer.get("/api/products")
-    assert api_response.status_code == 401
+    assert api_response.status_code == 200
+    assert api_response.get_json() == []
 
 
 def test_customer_registration_rejects_short_password(client, tmp_path, monkeypatch):
