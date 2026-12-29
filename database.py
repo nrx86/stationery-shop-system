@@ -11,6 +11,16 @@ import os
 import uuid
 
 
+
+
+DEFAULT_WORKSPACE_PRODUCTS = (
+    {"id": "P001", "name": "Notebook", "price": 50.00, "quantity": 100},
+    {"id": "P002", "name": "Blue Pen", "price": 10.00, "quantity": 200},
+    {"id": "P003", "name": "Pencil", "price": 5.00, "quantity": 150},
+    {"id": "P004", "name": "Eraser", "price": 5.00, "quantity": 80},
+    {"id": "P005", "name": "Geometry Box", "price": 120.00, "quantity": 30},
+)
+
 class DatabaseError(RuntimeError):
     """Raised when the configured database cannot serve a request."""
 
@@ -191,6 +201,21 @@ ALTER TABLE sales
 ALTER TABLE sale_items
     ADD CONSTRAINT sale_items_workspace_fk
     FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE RESTRICT;""",
+    ),
+    (
+        5,
+        "Seed starter inventory for every customer workspace",
+        """INSERT INTO products (workspace_id, id, name, price, quantity)
+SELECT account.workspace_id, starter.id, starter.name, starter.price, starter.quantity
+FROM customer_accounts AS account
+CROSS JOIN (VALUES
+    ('P001', 'Notebook', 50.00::NUMERIC, 100),
+    ('P002', 'Blue Pen', 10.00::NUMERIC, 200),
+    ('P003', 'Pencil', 5.00::NUMERIC, 150),
+    ('P004', 'Eraser', 5.00::NUMERIC, 80),
+    ('P005', 'Geometry Box', 120.00::NUMERIC, 30)
+) AS starter(id, name, price, quantity)
+ON CONFLICT (workspace_id, id) DO NOTHING;""",
     ),
 )
 
@@ -594,6 +619,15 @@ class PostgresStore:
                     """,
                     (customer["id"], customer["id"])
                 )
+                for product in DEFAULT_WORKSPACE_PRODUCTS:
+                    cursor.execute(
+                        """
+                        INSERT INTO products (workspace_id, id, name, price, quantity)
+                        VALUES (%s, %s, %s, %s, %s)
+                        ON CONFLICT (workspace_id, id) DO NOTHING
+                        """,
+                        (customer["id"], product["id"], product["name"], product["price"], product["quantity"])
+                    )
             connection.commit()
         except Exception as error:
             connection.rollback()
