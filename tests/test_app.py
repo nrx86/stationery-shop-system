@@ -1295,3 +1295,53 @@ def test_customer_registration_rejects_short_password(client, tmp_path, monkeypa
     })
     assert response.status_code == 400
     assert b"at least 10 characters" in response.data.lower()
+
+
+def test_local_workspaces_do_not_share_inventory(client, tmp_path, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "CUSTOMERS_FILE", tmp_path / "customers.json")
+    monkeypatch.setattr(app_module, "JSON_WORKSPACES_DIR", tmp_path / "workspaces")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setenv("APP_ENV", "development")
+    app_module._save_local_customers([
+        {
+            "id": "workspace-owner-a",
+            "name": "Owner A",
+            "email": "a@example.com",
+            "password_hash": generate_password_hash("correct-horse-battery", method="scrypt"),
+        },
+        {
+            "id": "workspace-owner-b",
+            "name": "Owner B",
+            "email": "b@example.com",
+            "password_hash": generate_password_hash("correct-horse-battery", method="scrypt"),
+        },
+    ])
+
+    first = app_module.app.test_client()
+    first.get("/login")
+    with first.session_transaction() as session:
+        csrf_a = session["csrf_token"]
+    first.post("/login", data={"csrf_token": csrf_a, "email": "a@example.com", "password": "correct-horse-battery"})
+    with first.session_transaction() as session:
+        csrf_a = session["csrf_token"]
+    created = first.post(
+        "/api/products",
+        headers={"X-CSRF-Token": csrf_a},
+        json={"id": "A-001", "name": "Private Notebook", "price": 25, "quantity": 10},
+    )
+    assert created.status_code == 201
+
+    second = app_module.app.test_client()
+    second.get("/login")
+    with second.session_transaction() as session:
+        csrf_b = session["csrf_token"]
+    second.post("/login", data={"csrf_token": csrf_b, "email": "b@example.com", "password": "correct-horse-battery"})
+    other_inventory = second.get("/api/products")
+    assert other_inventory.status_code == 200
+    assert other_inventory.get_json() == []
+
+    own_inventory = first.get("/api/products")
+    assert [item["id"] for item in own_inventory.get_json()] == ["A-001"]
