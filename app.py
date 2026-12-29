@@ -730,8 +730,12 @@ def _create_customer(name, email, password):
         "id": str(uuid.uuid4()),
         "name": name,
         "email": email,
+        # Customer workspaces use the account ID as their stable workspace ID.
+        # Include it in the returned record as well as the database insert payload.
+        "workspace_id": None,
         "password_hash": generate_password_hash(password, method="scrypt"),
     }
+    customer["workspace_id"] = customer["id"]
     if database_enabled():
         DATABASE_STORE.create_customer(customer)
         return {key: customer[key] for key in ("id", "name", "email", "workspace_id")}
