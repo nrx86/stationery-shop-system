@@ -1,0 +1,163 @@
+/* Ink, paper and brass. The illustrations are purely decorative. */
+body.studio-page {
+  --accent: #efbc75;
+  --muted: #bac2c1;
+  color: #fff9ed;
+  background: #141f23;
+  margin: 0;
+  min-height: 100svh;
+  display: grid;
+  grid-template-columns: minmax(0,1.04fr) minmax(420px,.96fr);
+  place-items: center;
+  gap: 2vw;
+  padding: clamp(14px,2vw,34px);
+}
+.studio-page::before, .studio-page::after { display: none }
+.studio {
+  align-self: stretch; position: relative; overflow: hidden;
+  width: 100%; min-height: min(680px,89svh);
+  background: #f3e7cc; color: #17292b;
+  border-radius: 21px; padding: clamp(21px,3vw,50px);
+  display: flex; flex-direction: column; justify-content: space-between;
+}
+.studio-label, .studio-foot {display:flex; align-items:center; justify-content:space-between; gap:10px}
+.studio-label {font: bold 11px/1.3 Arial,sans-serif; letter-spacing:.18em; border-bottom:1px solid #17292b42; padding-bottom:15px}
+.studio-poster {width:100%; position:relative; margin:auto; padding:3% 0 0}
+.studio-poster h2 {position:relative; z-index:1; font: 500 clamp(66px,6.75vw,120px)/.88 Georgia,serif; color:#17292b; letter-spacing:-.062em; margin:0}
+.studio-poster h2 em {color:#ae482e; font-weight:400}
+.desk-art {width:100%;display:block;overflow:visible; color:#306454}
+.studio .desk-art {margin:-3% 0 1%; max-height:46svh; min-height:245px}
+.studio-caption {font:italic 24px Georgia,serif}
+.studio-caption strong {font: bold 12px Arial,sans-serif; padding-right:12px}
+.studio-foot .turn-sheet {background:transparent; width:46px; height:46px; padding:0; border-radius:50%; border:1px solid currentColor; color:inherit; display:grid; place-items:center; cursor:pointer}
+.turn-sheet:hover {background:#17292b; color:#f3e7cc}
+.studio-page :is(.auth-card,.login-shell) {background:transparent; box-shadow:none; border:0; margin:0; padding:26px 12px; width:min(100%,426px); min-width:0; position:relative}
+.studio-page :is(.store-brand,.brand) {margin:0 0 clamp(22px,5vh,56px); display:inline-flex; align-items:center; gap:12px; color:#fff9ed}
+.studio-page .brand-mark,.desk-page .brand-mark {background:#ebba72; border:0; color:#182428; border-radius:10px 10px 2px 10px}
+.studio-page .eyebrow {color:#efbc75}
+.studio-page main h1 {font:normal clamp(40px,4.4vw,62px)/1.02 Georgia,serif; letter-spacing:-.04em; color:#fff9ed}
+.studio-page :is(.auth-intro,.intro,.form-note,.field-hint,.auth-switch) {color:#bbc6c4; line-height:1.55}
+.studio-page :is(.auth-intro,.intro) {font-size:15px}
+.studio-page main :is(.auth-switch,.form-note) a {color:#f3c885}
+.studio-page main form input:not([type=hidden]) {background:#1d2b30; color:#fff9ed; border:1px solid #637174; border-radius:8px; min-height:48px; font-size:16px}
+.studio-page main .auth-submit,.studio-page #login-submit {background:#efbc75; border:0; border-radius:8px; height:50px; color:#172124; font-size:15px}
+.studio-page main button[type=submit]:hover {background:#ffcf8c}
+.studio-page .password-field input {padding-right:55px}
+.studio-page main button[data-password-toggle] {color:#d7dfda}
+body :is(button,a,input,select,[tabindex]):focus-visible {outline:3px solid #f4bf75; outline-offset:3px}
+.studio .turn-sheet:focus-visible {outline-color:#ae482e}
+.desk-page,.accounts-page {--accent:#ecc083; --secondary:#bcc5c4; --surface:#1e2c31; --surface-raised:#26383d; --surface-inset:#152226; --background:#132024; background:var(--background)}
+.desk-page .topbar,.accounts-page .topbar {background:#152226; gap:12px}
+.desk-page .main-navigation {background:#1b292e}
+.desk-page .container {margin-top:20px}
+.desk-page .page-heading {display:flex; flex-flow:row nowrap; justify-content:space-between; align-items:center; gap:8px; margin:0 0 20px; min-height:142px}
+.desk-vignette {width:clamp(175px,18vw,245px); flex-shrink:0; margin-right:4%}
+.desk-vignette .desk-art {color:#eebd79}
+.desk-page .eyebrow,.desk-page .nav-tab.active,.accounts-page .eyebrow {color:#efbf7d}
+.desk-page .primary-btn {background:#edb973; color:#172124}
+.desk-page .stock-badge {color:#b3e3c2}
+.desk-page .delete-btn {color:#ffa895}
+.desk-page #inventory-search {width:calc(100% - 40px); margin:0 20px 16px; height:44px; padding:0 14px; background:#142126; border:1px solid #566467; border-radius:7px; color:var(--text)}
+#inventory-empty,#recover-bill,.directory-pages {padding:16px 20px}
+#recover-bill {border:1px solid var(--accent); border-radius:9px; margin-bottom:12px}
+#recover-bill button {margin:6px 0}
+.directory-pages {display:flex; justify-content:center; gap:20px}
+.desk-page [hidden],#print-sheet {display:none!important}
+.desk-page input::placeholder {color:#acb6b5}
+.desk-page :is(.dashboard-card,.billing-cart,.billing-products,.inventory-section,.sales-history-section) {border-radius:14px}
+.desk-page button:disabled {opacity:.65; cursor:not-allowed}
+.desk-page .nav-tab.active::after {transform-origin:left}
+.chart-art,.bill-art,.sales-art,[data-tab=billing] .list-art,[data-tab=dashboard] .list-art,[data-tab=sales] .list-art {display:none}
+[data-tab=billing] .bill-art,[data-tab=dashboard] .chart-art,[data-tab=sales] .sales-art {display:inline}
+[data-tab=billing] .desk-art {color:#cd744c}
+[data-tab=dashboard] .desk-art {color:#57b5a2}
+[data-tab=sales] .desk-art {color:#c39bdc}
+@media(max-width:840px) {
+  body.studio-page {grid-template-columns:minmax(0,1fr); align-content:start; padding:14px; gap:0}
+  .studio {min-height:0; max-width:620px; padding:15px 20px; border-radius:15px}
+  .studio-label {display:none}
+  .studio-poster {padding:0; display:flex; align-items:center; justify-content:space-between}
+  .studio-poster h2 {font-size:clamp(27px,7.7vw,48px); white-space:nowrap}
+  .studio .desk-art {width:51%; min-height:0; margin:0; max-height:165px}
+  .studio-foot {display:none}
+  .studio-page :is(.auth-card,.login-shell) {padding:23px 10px}
+  .studio-page :is(.store-brand,.brand) {margin:0 0 20px}
+  .studio-page main h1 {font-size:39px}
+  .studio-page main .eyebrow {margin-bottom:10px}
+  .desk-vignette {width:128px; margin:0}
+  .desk-page .topbar,.accounts-page .topbar {padding:12px 15px; flex-wrap:wrap; height:auto}
+  .topbar-actions {flex-wrap:wrap}
+  .desk-page .page-heading {min-height:108px}
+  .desk-page .page-heading h1 {font-size:clamp(28px,6.2vw,38px)}
+  .desk-page :is(input,select) {font-size:16px}
+}
+@media screen and (max-width:800px) {
+  .desk-page .inventory-section .table-wrapper {overflow:visible}
+  .desk-page .inventory-section table {min-width:0; width:100%; display:block}
+  .desk-page .inventory-section thead {position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden}
+  .desk-page #inventory-scroll-hint {display:none}
+  #product-list {display:block; padding:0 16px}
+  #product-list .inventory-row {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 16px; padding:15px 0; border-bottom:1px solid #526065}
+  #product-list td {padding:0; border:0; min-width:0; white-space:normal; overflow-wrap:anywhere; display:block; text-align:left}
+  #product-list td:nth-child(1) {grid-area:1/2; color:#c2c7c3; text-align:right}
+  #product-list td:nth-child(2) {grid-area:1/1; font-size:16px; font-weight:700}
+  #product-list td:nth-child(3) {grid-area:2/1}
+  #product-list td:nth-child(4) {grid-area:2/2; text-align:right}
+  #product-list td:nth-child(4)::after {content:" units"; font-weight:400}
+  #product-list td:nth-child(5) {grid-area:3/1; align-self:center}
+  #product-list td:nth-child(6) {grid-area:3/2; display:flex; justify-content:flex-end; gap:8px}
+  #product-list td button {min-height:36px; padding:6px 10px}
+}
+.desk-page .main-navigation {overflow-y:hidden; height:auto; min-height:54px}
+@media(max-width:540px) {
+  .desk-page .main-navigation {gap:0; justify-content:space-between; padding:0 9px}
+  .desk-page .nav-tab {font-size:clamp(11px,2.95vw,13px); padding:12px 2px; min-width:auto}
+  .desk-vignette {width:28%}
+  .desk-page .page-heading .subtitle {font-size:12px}
+  .desk-page .system-label {display:none}
+  .desk-page .topbar-actions {margin-left:auto}
+}
+@keyframes settle {from {opacity:0; transform:translateY(14px)}}
+@keyframes place {from {transform:translate(-36px,25px) rotate(-14deg); opacity:0}}
+@keyframes write {from {transform:translate(90px,-64px) rotate(18deg); opacity:0} 56% {transform:translate(-14px,6px) rotate(-4deg)}}
+@keyframes draw {from {stroke-dashoffset:1} to {stroke-dashoffset:0}}
+@keyframes mark {from {transform:scaleX(0)}}
+@keyframes open-book {from {transform:perspective(620px) rotateY(-84deg)}}
+@media (prefers-reduced-motion:no-preference) {
+  .studio-page main,.studio-poster h2,.tab-panel:not([hidden]) .page-heading,.desk-page .product-form-section,.receipt-paper {animation:settle .42s both}
+  .desk-art g {transform-box:fill-box; transform-origin:center}
+  .rule,.journal,.rubber,.spark {animation:place .7s cubic-bezier(.18,.92,.32,1.08) both}
+  .rubber {animation-delay:.18s}
+  .desk-art .leaf {transform-origin:left; animation:open-book .58s .13s both}
+  .ink {stroke-dasharray:1; animation:draw .78s .58s both}
+  .pen {animation:write .88s .32s both}
+  .desk-art.replay .ink {animation-name:draw-again}
+  .desk-art.replay .leaf {animation-name:flip-again}
+  .nav-tab.active::after {animation:mark .32s both}
+  .desk-page :is(.dashboard-card,.inventory-section,.sales-history-section,.billing-products,.billing-cart) {animation:settle .39s .07s both}
+  .dashboard-card:nth-child(2),.desk-page .billing-cart {animation-delay:.14s}
+  .dashboard-card:nth-child(3) {animation-delay:.2s}
+  .dashboard-card:nth-child(4) {animation-delay:.26s}
+  .desk-page tbody tr:nth-child(-n+8) {animation:settle .29s both}
+  .desk-page tbody tr:nth-child(2) {animation-delay:.04s}
+  .desk-page tbody tr:nth-child(3) {animation-delay:.08s}
+  .desk-page tbody tr:nth-child(4) {animation-delay:.12s}
+  .desk-page tbody tr:nth-child(5) {animation-delay:.16s}
+  .desk-page button,.studio-page button,.desk-page tbody tr {transition:transform .2s,background-color .2s,border-color .2s}
+  .desk-page button:enabled:hover,.studio-page button[type=submit]:hover {transform:translateY(-2px)}
+  .desk-page button:enabled:active {transform:scale(.98)}
+  .desk-page tbody tr:hover {background-color:#2a3a3e}
+}
+@keyframes draw-again {from {stroke-dashoffset:1} to {stroke-dashoffset:0}}
+@keyframes flip-again {from {transform:perspective(620px) rotateY(-84deg)}}
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after {animation:none!important; transition:none!important; scroll-behavior:auto!important}
+}
+@media print {
+  html,body.desk-page {background:white!important; color:black!important; min-width:0; padding:0; margin:0}
+  body.desk-page:has(#print-sheet)>:not(#print-sheet) {display:none!important}
+  body.desk-page #print-sheet {display:block!important; width:100%; max-width:none; padding:0; animation:none; border:none; box-shadow:none}
+  #print-sheet,#print-sheet * {background:white!important; color:black!important; overflow:visible!important; white-space:normal; overflow-wrap:anywhere}
+  #print-sheet table {min-width:0!important; width:100%; border-collapse:collapse}
+  #print-sheet tr,#print-sheet .receipt-totals {break-inside:avoid}
+}

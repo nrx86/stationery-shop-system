@@ -25,7 +25,7 @@ loginForm.addEventListener("submit", async event => {
   try {
     const response = await fetch(loginForm.dataset.loginUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": loginForm.dataset.csrf },
       body: JSON.stringify({
         username: form.get("username"),
         password: form.get("password")

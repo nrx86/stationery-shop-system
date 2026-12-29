@@ -19,3 +19,8 @@ data/.store.json.*.tmp
 # Local customer account data (never commit)
 data/customers.json
 data/.customers.*.tmp
+
+data/workspaces/
+.env.*
+!.env.example
+.vercel/
