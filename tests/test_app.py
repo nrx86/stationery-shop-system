@@ -1271,7 +1271,9 @@ def test_customer_session_enters_its_private_workspace(client, tmp_path, monkeyp
     assert admin_page.status_code == 200
     api_response = customer.get("/api/products")
     assert api_response.status_code == 200
-    assert api_response.get_json() == []
+    assert [product["id"] for product in api_response.get_json()] == [
+        "P001", "P002", "P003", "P004", "P005"
+    ]
 
 
 def test_customer_registration_rejects_short_password(client, tmp_path, monkeypatch):
@@ -1341,10 +1343,14 @@ def test_local_workspaces_do_not_share_inventory(client, tmp_path, monkeypatch):
     second.post("/login", data={"csrf_token": csrf_b, "email": "b@example.com", "password": "correct-horse-battery"})
     other_inventory = second.get("/api/products")
     assert other_inventory.status_code == 200
-    assert other_inventory.get_json() == []
+    assert [item["id"] for item in other_inventory.get_json()] == [
+        "P001", "P002", "P003", "P004", "P005"
+    ]
 
     own_inventory = first.get("/api/products")
-    assert [item["id"] for item in own_inventory.get_json()] == ["A-001"]
+    assert [item["id"] for item in own_inventory.get_json()] == [
+        "A-001", "P001", "P002", "P003", "P004", "P005"
+    ]
 
 
 def test_database_customer_creation_returns_workspace_id(monkeypatch):
@@ -1388,3 +1394,54 @@ def test_customer_password_visibility_script_is_served():
     javascript = response.get_data(as_text=True)
     assert 'input.type = reveal ? "text" : "password"' in javascript
     assert 'aria-pressed' in javascript
+
+
+def test_new_local_customer_workspace_starts_with_five_products(tmp_path, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "CUSTOMERS_FILE", tmp_path / "customers.json")
+    monkeypatch.setattr(app_module, "JSON_WORKSPACES_DIR", tmp_path / "workspaces")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setenv("APP_ENV", "development")
+
+    customer = app_module._create_customer(
+        "Starter User", "starter@example.com", "correct-horse-battery"
+    )
+    workspace_file = app_module._workspace_state_file(customer["workspace_id"])
+    state = json.loads(workspace_file.read_text(encoding="utf-8"))
+
+    assert [product["id"] for product in state["products"]] == [
+        "P001", "P002", "P003", "P004", "P005"
+    ]
+    assert [product["quantity"] for product in state["products"]] == [
+        100, 200, 150, 80, 30
+    ]
+
+
+def test_existing_local_customer_gets_starter_products_on_first_workspace_access(
+    tmp_path, monkeypatch
+):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "CUSTOMERS_FILE", tmp_path / "customers.json")
+    monkeypatch.setattr(app_module, "JSON_WORKSPACES_DIR", tmp_path / "workspaces")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setenv("APP_ENV", "development")
+    app_module._save_local_customers([{
+        "id": "existing-empty-workspace",
+        "name": "Existing User",
+        "email": "existing@example.com",
+        "workspace_id": "existing-empty-workspace",
+        "password_hash": generate_password_hash(
+            "correct-horse-battery", method="scrypt"
+        ),
+    }])
+
+    workspace_file = app_module._workspace_state_file("existing-empty-workspace")
+    state = app_module._load_json_state(workspace_file)
+
+    assert [product["id"] for product in state["products"]] == [
+        "P001", "P002", "P003", "P004", "P005"
+    ]
