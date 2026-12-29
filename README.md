@@ -1,58 +1,84 @@
 # Stationery Shop Billing & Inventory System
 
-A Flask-based stationery shop application with a public product catalogue and customer accounts alongside a separate private administrator workspace for inventory, billing, sales history, and shop performance.
+A multi-user stationery shop management application built with **Python, Flask and PostgreSQL**. Users create an account, sign in, and work inside a private workspace for inventory, billing, dashboard insights and sales history.
 
-**Live application:** [stationerydesk.vercel.app](https://stationerydesk.vercel.app/)  
-**Customer storefront:** Open the homepage to browse the public catalogue, create a customer account, or sign in. Administrator sign-in is available at `/login` and the private workspace at `/admin`.  
-**Repository:** [nrx86/stationery-shop-system](https://github.com/nrx86/stationery-shop-system)
+<p align="center">
+  <a href="https://stationerydesk.vercel.app/"><strong>Open Live Application ↗</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://stationerydesk.vercel.app/register">Create an Account ↗</a>
+  &nbsp;·&nbsp;
+  <a href="https://stationerydesk.vercel.app/login">Sign In ↗</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.13-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.13">
+  <img src="https://img.shields.io/badge/Flask-Backend-000000?style=flat-square&logo=flask&logoColor=white" alt="Flask">
+  <img src="https://img.shields.io/badge/PostgreSQL-Database-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL">
+  <img src="https://img.shields.io/badge/Deployed-Vercel-000000?style=flat-square&logo=vercel&logoColor=white" alt="Vercel">
+  <img src="https://img.shields.io/badge/Tests-pytest-0A9EDC?style=flat-square&logo=pytest&logoColor=white" alt="pytest">
+</p>
 
 ---
 
-## Overview
+## Product overview
 
-The project brings essential shop operations into one workspace. An administrator can maintain the product catalogue, monitor stock, prepare bills, record completed sales, and review shop activity.
+Stationery Shop brings everyday shop operations into one browser-based workspace. Each registered account receives its own private workspace, so its products, stock levels, sales and dashboard data remain separate from other accounts.
 
-The application is built with a lightweight Flask backend and a responsive browser-based interface. Local development uses JSON persistence, while the deployed production environment uses PostgreSQL.
+### How it works
 
-## Current features
+1. **Visit the application** — unauthenticated visitors are directed to the sign-in page.
+2. **Create an account or sign in** — registration is available from the sign-in experience.
+3. **Enter your workspace** — after successful authentication, the user is redirected to the main application.
+4. **Manage the shop** — use Dashboard, Inventory, Billing and Sales History inside that account's private workspace.
 
-### Public customer experience
+| Route | Purpose |
+|---|---|
+| `/` | Redirects unauthenticated visitors to sign in |
+| `/login` | User sign-in |
+| `/register` | New account registration |
+| `/admin` | Authenticated application workspace |
+| `/admin/login` | Separate legacy administrator sign-in |
+| `/logout` | Customer workspace sign-out (POST) |
 
-- Public homepage with a read-only product catalogue and availability labels.
-- Customer registration with email, name, and a password chosen by the customer.
-- Persistent customer sign-in using the same email and password on future visits.
-- Customer and administrator sessions are separate; customer accounts cannot access administrative pages or APIs.
+The legacy administrator's existing shop data is retained in a separate protected workspace; it is not exposed as a shared demo catalogue.
+
+## Features
+
+### Account access and private workspaces
+- Account registration with name, email and password.
+- Persistent sign-in using the registered email and password.
 - Passwords are stored as Werkzeug scrypt hashes, never as plaintext.
-- Online ordering, payment, order history, and email-based password recovery are not implemented yet.
+- Session-based authentication, CSRF protection and login/registration throttling.
+- A dedicated workspace is created for each account.
+- Backend data operations are scoped to the authenticated workspace.
+- One account cannot access another account's products, sales or dashboard data.
 
-### Administrator workspace
-
-- Private administrator sign-in and logout.
-- Inventory, billing, dashboard, and sales-history sections.
-- Session-based access control for protected pages and APIs.
+### Dashboard
+- View workspace-level sales and operational summaries.
+- Monitor product count and low-stock information.
+- Dashboard figures are calculated from the active workspace's records.
 
 ### Product inventory
-
-- View the product catalogue with product IDs, prices, and available quantities.
-- Add, edit, and delete product records.
+- View products, identifiers, prices and available quantities.
+- Add, edit and delete product records.
 - Monitor low-stock items.
+- Keep inventory changes within the active workspace.
 
 ### Billing and checkout
-
 - Add products to a bill and adjust quantities.
 - Validate product availability before checkout.
 - Calculate subtotals and apply percentage or fixed discounts.
 - Record Cash or UPI as the in-store payment method.
-- Deduct sold quantities from inventory.
+- Deduct sold quantities from the active workspace's inventory.
 - Generate a bill record and receipt.
 - Use checkout idempotency protection to prevent duplicate sales when a request is retried.
 
-### Dashboard and sales history
+### Sales history
+- Review previous sales within the active workspace.
+- View bill details and recorded sale items.
+- Keep sales and sale-item records isolated by workspace.
 
-- Review total sales, completed bills, product count, and low-stock count.
-- View previous sales and their bill details.
-
-## Technology
+## Technology stack
 
 | Layer | Technology |
 |---|---|
@@ -61,36 +87,42 @@ The application is built with a lightweight Flask backend and a responsive brows
 | Production database | PostgreSQL |
 | Local development storage | JSON |
 | Database driver | psycopg |
+| Authentication | Werkzeug password hashing, Flask sessions |
 | Testing | pytest |
 | Hosting | Vercel |
 | Version control | Git and GitHub |
 
-## Architecture and data storage
+## Architecture and data isolation
 
-The application supports two storage modes:
+### Workspace model
 
-- **Local development:** When `DATABASE_URL` is not set, products and sales are stored together in `data/store.json`. Writes use a temporary file and atomic replacement, with a cross-process file lock. The older `products.json` and `sales.json` files are treated as one-time import sources when the canonical store file is first created.
-- **Production:** When `DATABASE_URL` is set, product, sale, checkout, dashboard, and sales-history operations use PostgreSQL. Checkout and stock deductions are handled transactionally.
+Each account is associated with a workspace. Products, sales and sale items carry a workspace identifier, and database operations filter by the active authenticated workspace. Composite constraints keep related sales and sale-item records within the same workspace.
 
-Database schema changes are versioned and applied explicitly. Normal application startup and requests do not run schema migrations automatically. Migration 3 adds persistent customer accounts; run `python database.py migrate` before deploying this release.
+The pre-existing administrator/shop records are assigned to the protected `legacy-admin` workspace. New customer accounts do not inherit or see those records; each receives an initially separate workspace.
 
-> The local JSON store is intended for development on a shared local filesystem. Production deployments should use PostgreSQL rather than JSON files across independent serverless instances.
+### Storage modes
+
+- **Local development:** When `DATABASE_URL` is not set, the application stores the legacy administrator data in the canonical `data/store.json` file. Account workspaces use separate hashed workspace files under `data/workspaces/`; a new account workspace starts empty.
+- **Production:** When `DATABASE_URL` is set, account, product, sale, sale-item, checkout, dashboard and sales-history operations use PostgreSQL. Checkout and stock deductions are handled transactionally.
+
+Schema changes are versioned and applied explicitly. Normal application startup and requests do not run schema migrations automatically.
+
+> JSON storage is intended for local development on a shared local filesystem. Use PostgreSQL for deployed environments, particularly serverless deployments where independent instances do not share a reliable local filesystem.
 
 ## Security
 
-The project includes several application-level safeguards:
+The application includes:
+- Werkzeug scrypt password hashing for customer passwords.
+- Server-side session authentication and workspace selection.
+- Workspace-scoped database queries and writes.
+- CSRF protection for state-changing requests.
+- Login and registration throttling.
+- HTTP-only and SameSite session-cookie settings, with secure cookies enabled for HTTPS deployments.
+- Parameterized PostgreSQL queries.
+- Checkout idempotency protection.
+- Security response headers.
 
-- Administrator credentials are configured through environment variables; only a Werkzeug password hash is stored in the deployment configuration.
-- Customer passwords are stored as scrypt password hashes in PostgreSQL in production; local development uses a separate JSON customer store.
-- Customer registration and sign-in use persistent request throttling. Customer sessions cannot access administrator routes or APIs.
-- Session cookies use HTTP-only and SameSite settings, with secure cookies enabled for HTTPS deployments.
-- CSRF tokens protect authenticated state-changing requests.
-- Failed administrator sign-in attempts are rate-limited. Production uses PostgreSQL-backed shared throttling.
-- Security response headers are added by the Flask application.
-- Protected API routes require an authenticated administrator session.
-- Checkout requests use idempotency keys to guard against duplicate sale creation.
-
-Security controls still require ongoing review and deployment configuration. Do not commit secrets, database connection strings, plaintext passwords, or password hashes to the repository.
+The legacy administrator sign-in is separate from normal user account sign-in. Do not commit secrets, database connection strings, plaintext passwords or password hashes to the repository.
 
 ## Run locally
 
@@ -123,15 +155,22 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-### 4. Configure administrator access
+### 4. Configure the application
 
-Set the following environment variables before starting the app:
+Set the following environment variables:
 
 ```text
 SECRET_KEY=<long-random-secret>
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD_HASH=<werkzeug-password-hash>
 SESSION_COOKIE_SECURE=false
+```
+
+For local HTTP development, `SESSION_COOKIE_SECURE=false` allows the browser to send the session cookie over localhost. Use `true` when serving over HTTPS.
+
+If you also need the separate legacy administrator sign-in locally, configure:
+
+```text
+ADMIN_USERNAME=<administrator-username>
+ADMIN_PASSWORD_HASH=<werkzeug-password-hash>
 ```
 
 Generate a password hash locally:
@@ -140,9 +179,7 @@ Generate a password hash locally:
 python -c "from werkzeug.security import generate_password_hash; print(generate_password_hash('replace-this-password'))"
 ```
 
-Use your own strong password in place of the example. Do not put the plaintext password or generated hash in source control.
-
-For local HTTP development, `SESSION_COOKIE_SECURE=false` allows the browser to send the session cookie over localhost. Set it to `true` when serving over HTTPS.
+Use your own strong password. Do not put the plaintext password or generated hash in source control.
 
 ### 5. Start the application
 
@@ -150,17 +187,17 @@ For local HTTP development, `SESSION_COOKIE_SECURE=false` allows the browser to 
 python app.py
 ```
 
-Open [http://127.0.0.1:5000](http://127.0.0.1:5000) in your browser.
+Open [http://127.0.0.1:5000](http://127.0.0.1:5000), create an account at **Register**, and sign in to open your workspace.
 
 ## PostgreSQL configuration
 
-To run the application with PostgreSQL, configure:
+Configure a PostgreSQL connection string:
 
 ```text
 DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
 ```
 
-Then apply pending schema migrations explicitly:
+Apply pending migrations explicitly:
 
 ```bash
 python database.py migrate
@@ -176,63 +213,56 @@ Install the project dependencies, then run:
 python -m pytest -v
 ```
 
-The GitHub Actions workflow runs the backend test suite with Python 3.13 and checks Python syntax on pushes and pull requests targeting the configured branches.
+The GitHub Actions workflow runs the backend test suite with Python 3.13 and checks Python syntax on pushes and pull requests targeting configured branches.
 
 ## Deployment
 
-The application is deployed on Vercel:
+The production application is hosted on Vercel:
 
 **[https://stationerydesk.vercel.app](https://stationerydesk.vercel.app)**
 
-Configure the following environment variables in the Vercel project:
+Production configuration uses environment variables, including:
 
 ```text
 DATABASE_URL=<managed-postgresql-connection-string>
 SECRET_KEY=<long-random-secret>
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD_HASH=<werkzeug-password-hash>
 SESSION_COOKIE_SECURE=true
 ```
 
-Before deploying a new database environment, apply the reviewed schema migrations to its PostgreSQL database. Keep production and preview databases and credentials isolated. Never commit environment-variable values to Git.
+The separate legacy administrator sign-in also uses `ADMIN_USERNAME` and `ADMIN_PASSWORD_HASH`. Keep production and preview databases and credentials isolated. Apply reviewed schema migrations to the intended PostgreSQL environment before deploying code that depends on them. Never commit environment-variable values to Git.
 
 ## Project structure
 
 ```text
 stationery-shop-system/
-├── backend/                  # Backend package
-├── data/
-│   ├── products.json         # Legacy local import source
-│   ├── sales.json            # Legacy local import source
-│   └── store.json            # Canonical local state (generated, gitignored)
-├── bills/                    # Local bill-related files
-├── templates/
-│   ├── index.html            # Administrator workspace
-│   └── login.html            # Administrator sign-in
+├── data/                     # Local JSON data (generated / gitignored)
+│   └── workspaces/           # Separate local account workspace files
+├── templates/                # Flask HTML templates
 ├── static/
-│   ├── css/                  # Base styles, themes, and motion layers
+│   ├── css/                  # Application and authentication styles
 │   ├── js/                   # Frontend interactions and API calls
 │   └── assets/
-├── tests/                    # Automated tests
-├── app.py                    # Flask application and routes
+├── tests/                    # Automated backend tests
+├── app.py                    # Flask application, authentication and routes
 ├── database.py               # PostgreSQL adapter and versioned migrations
 ├── requirements.txt
 ├── vercel.json
 └── README.md
 ```
 
-## Current scope and roadmap
+## Current scope
 
-This repository currently implements the **private administrator workspace** for in-store shop operations.
+The deployed application focuses on private shop-management workspaces: inventory, in-store billing, dashboard summaries and sales history.
 
-The broader product direction may include a public customer storefront and online ordering alongside in-store collection. Customer accounts, guest checkout, online payment integration, delivery coverage and pricing, payment confirmation, and refund handling are not part of the current implemented feature set.
+It does **not** currently provide a customer-facing online shopping checkout, online payment gateway, delivery management, customer order tracking or password-recovery workflow. The Cash and UPI options refer to payment recording for in-store billing.
 
 ## Project status
 
-**Deployed · Active development**
+**Deployed · Multi-user private workspaces · Active development**
 
-The application has a production deployment and PostgreSQL-backed persistence. Continue validating the live sign-in, inventory, billing, sales-history, and receipt workflows as development progresses.
+Live application: [stationerydesk.vercel.app](https://stationerydesk.vercel.app/)  
+Source code: [github.com/nrx86/stationery-shop-system](https://github.com/nrx86/stationery-shop-system)
 
 ---
 
-Built as a practical software engineering project by **NR86**.
+Built by **NR86 — Nikhil Raj**.
