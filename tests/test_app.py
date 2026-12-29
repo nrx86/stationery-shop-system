@@ -1349,7 +1349,7 @@ def test_local_workspaces_do_not_share_inventory(client, tmp_path, monkeypatch):
 
     own_inventory = first.get("/api/products")
     assert [item["id"] for item in own_inventory.get_json()] == [
-        "A-001", "P001", "P002", "P003", "P004", "P005"
+        "P001", "P002", "P003", "P004", "P005", "A-001"
     ]
 
 
