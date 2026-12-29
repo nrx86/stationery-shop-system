@@ -23,6 +23,7 @@ from flask import (
     request,
     session,
     url_for,
+    has_request_context,
 )
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -417,6 +418,8 @@ def logout():
 
 def _workspace_state_file():
     """Resolve a private JSON file for the authenticated workspace."""
+    if not has_request_context():
+        return JSON_STATE_FILE
     workspace_id = current_workspace_id()
     if workspace_id == "legacy-admin":
         return JSON_STATE_FILE
@@ -462,6 +465,14 @@ def _save_json_state(state, state_file=None):
             except OSError:
                 app.logger.exception("Unable to remove temporary JSON state file")
         raise
+
+
+def _persist_workspace_state(state, state_file):
+    # Preserve the legacy helper call shape for existing test hooks and callers.
+    if state_file == JSON_STATE_FILE:
+        _save_json_state(state)
+    else:
+        _save_json_state(state, state_file)
 
 
 def _load_json_state(state_file=None):
@@ -1473,7 +1484,7 @@ def checkout():
         sales.append(sale_record)
         state["products"] = products
         state["sales"] = sales
-        _save_json_state(state, state_file)
+        _persist_workspace_state(state, state_file)
 
         return jsonify({
             "message": "Bill finalized successfully",
