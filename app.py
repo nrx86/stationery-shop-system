@@ -200,6 +200,7 @@ BASE_DIR = Path(__file__).resolve().parent
 PRODUCTS_FILE = BASE_DIR / "data" / "products.json"  # Legacy import source only.
 SALES_FILE = BASE_DIR / "data" / "sales.json"  # Legacy import source only.
 JSON_STATE_FILE = BASE_DIR / "data" / "store.json"
+JSON_WORKSPACES_DIR = BASE_DIR / "data" / "workspaces"
 CUSTOMERS_FILE = BASE_DIR / "data" / "customers.json"
 JSON_STATE_VERSION = 1
 DATABASE_STORE = PostgresStore()
@@ -414,9 +415,23 @@ def logout():
 # GENERAL HELPERS
 # --------------------------------------------------
 
-def _save_json_state(state):
-    """Persist products and sales as one atomically replaced JSON document."""
-    JSON_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+def _workspace_state_file():
+    """Resolve a private JSON file for the authenticated workspace."""
+    workspace_id = current_workspace_id()
+    if workspace_id == "legacy-admin":
+        return JSON_STATE_FILE
+    # Workspace IDs are generated server-side UUIDs; still validate before path use.
+    try:
+        safe_id = str(uuid.UUID(workspace_id))
+    except (ValueError, TypeError, AttributeError) as error:
+        raise DatabaseError("Invalid workspace identifier") from error
+    return JSON_WORKSPACES_DIR / f"{safe_id}.json"
+
+
+def _save_json_state(state, state_file=None):
+    """Persist one workspace state as an atomically replaced JSON document."""
+    state_file = state_file or _workspace_state_file()
+    state_file.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = None
 
     try:
@@ -433,10 +448,10 @@ def _save_json_state(state):
             temporary_file.flush()
             os.fsync(temporary_file.fileno())
 
-        os.replace(temporary_path, JSON_STATE_FILE)
+        os.replace(temporary_path, state_file)
 
         if os.name != "nt":
-            directory_fd = os.open(JSON_STATE_FILE.parent, os.O_RDONLY)
+            directory_fd = os.open(state_file.parent, os.O_RDONLY)
             try:
                 os.fsync(directory_fd)
             finally:
@@ -450,9 +465,14 @@ def _save_json_state(state):
         raise
 
 
-def _load_json_state():
-    """Load canonical state, importing legacy split files once when necessary."""
-    if not JSON_STATE_FILE.exists():
+def _load_json_state(state_file=None):
+    """Load only the active workspace state; never import legacy data into accounts."""
+    state_file = state_file or _workspace_state_file()
+    if not state_file.exists():
+        if state_file != JSON_STATE_FILE:
+            state = {"schema_version": JSON_STATE_VERSION, "products": [], "sales": []}
+            _save_json_state(state, state_file)
+            return state
         if not PRODUCTS_FILE.exists():
             raise FileNotFoundError(PRODUCTS_FILE)
 
@@ -470,10 +490,10 @@ def _load_json_state():
             "products": legacy_products,
             "sales": legacy_sales,
         }
-        _save_json_state(state)
+        _save_json_state(state, state_file)
         return state
 
-    with open(JSON_STATE_FILE, "r", encoding="utf-8") as file:
+    with open(state_file, "r", encoding="utf-8") as file:
         state = json.load(file)
 
     if not isinstance(state, dict):
@@ -524,9 +544,10 @@ def read_products():
 
 
 def save_products(products):
-    state = _load_json_state()
+    state_file = _workspace_state_file()
+    state = _load_json_state(state_file)
     state["products"] = products
-    _save_json_state(state)
+    _save_json_state(state, state_file)
 
 
 def read_sales():
@@ -543,9 +564,10 @@ def read_sales():
 
 
 def save_sales(sales):
-    state = _load_json_state()
+    state_file = _workspace_state_file()
+    state = _load_json_state(state_file)
     state["sales"] = sales
-    _save_json_state(state)
+    _save_json_state(state, state_file)
 
 
 def validate_product(data):
@@ -1308,7 +1330,8 @@ def checkout():
             return jsonify({"error": str(error)}), 400
 
     try:
-        state = _load_json_state()
+        state_file = _workspace_state_file()
+        state = _load_json_state(state_file)
         products = state["products"]
         sales = state["sales"]
 
@@ -1463,7 +1486,7 @@ def checkout():
         sales.append(sale_record)
         state["products"] = products
         state["sales"] = sales
-        _save_json_state(state)
+        _save_json_state(state, state_file)
 
         return jsonify({
             "message": "Bill finalized successfully",
