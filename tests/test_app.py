@@ -912,15 +912,13 @@ def test_login_assets_are_external_and_local():
         response = unauthenticated_client.get("/login")
     html = response.get_data(as_text=True)
 
-    assert "/static/css/login.css" in html
-    assert "/static/js/login.js" in html
+    assert "/static/css/customer.css" in html
     assert "<style>" not in html
     assert "<script>" not in html
 
 
 def test_login_assets_are_served(client):
-    assert client.get("/static/css/login.css").status_code == 200
-    assert client.get("/static/js/login.js").status_code == 200
+    assert client.get("/static/css/customer.css").status_code == 200
 
 
 def test_sales_history_paginates_and_reports_metadata(client, tmp_path, monkeypatch):
@@ -1099,20 +1097,15 @@ def test_login_uses_midnight_paper_theme(client):
 
     html = response.get_data(as_text=True)
     assert 'content="#17191D"' in html
-    assert "/static/css/login.css" in html
+    assert "/static/css/customer.css" in html
 
 
-def test_login_script_uses_rendered_route_urls(client):
+def test_unified_login_links_to_registration(client):
     with app.test_client() as unauthenticated_client:
         page = unauthenticated_client.get("/login")
-        script = unauthenticated_client.get("/static/js/login.js")
-
     html = page.get_data(as_text=True)
-    javascript = script.get_data(as_text=True)
-    assert 'data-login-url="/login"' in html
-    assert 'data-home-url="/admin"' in html
-    assert "{{ url_for" not in javascript
-    assert "loginForm.dataset.loginUrl" in javascript
+    assert 'action=""' not in html
+    assert 'href="/register"' in html or 'Create an account' in html
 
 
 def test_inventory_table_exposes_accessible_status_and_field_limits(client):
@@ -1186,6 +1179,7 @@ def test_customer_registration_creates_persistent_local_account(client, tmp_path
     import app as app_module
 
     monkeypatch.setattr(app_module, "CUSTOMERS_FILE", tmp_path / "customers.json")
+    monkeypatch.setattr(app_module, "JSON_WORKSPACES_DIR", tmp_path / "workspaces")
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("VERCEL", raising=False)
     monkeypatch.setenv("APP_ENV", "development")
