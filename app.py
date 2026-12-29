@@ -904,6 +904,7 @@ def customer_login():
     session.clear()
     session["role"] = "customer"
     session["customer_id"] = customer["id"]
+    session["workspace_id"] = customer.get("workspace_id") or customer["id"]
     session["customer_name"] = customer["name"]
     session["csrf_token"] = secrets.token_urlsafe(32)
     return redirect(url_for("home"))
