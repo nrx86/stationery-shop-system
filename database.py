@@ -405,13 +405,16 @@ class PostgresStore:
             connection.close()
 
     def get_login_throttle(self, key_digest):
+        return self.throttle_buckets([key_digest]).get(key_digest)
+
+    def throttle_buckets(self, keys):
         connection = self._connection()
 
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT attempts,
+                    SELECT key_digest, attempts,
                            GREATEST(
                                0,
                                CEIL(EXTRACT(EPOCH FROM (
@@ -421,13 +424,12 @@ class PostgresStore:
                                )))
                            )::INTEGER AS retry_after
                     FROM login_attempts
-                    WHERE key_digest = %s
+                    WHERE key_digest = ANY(%s)
                       AND window_started_at > CURRENT_TIMESTAMP - INTERVAL '15 minutes'
                     """,
-                    (key_digest,)
+                    (keys,)
                 )
-                row = cursor.fetchone()
-                return row
+                return {row["key_digest"]: row for row in cursor.fetchall()}
         except Exception as error:
             connection.rollback()
             raise DatabaseError("Unable to check login attempt limit") from error
@@ -793,31 +795,20 @@ class PostgresStore:
         finally:
             connection.close()
 
-    def record_customer_login(self, customer_id):
-        connection = self._connection()
+    def check_ready(self):
+        """Exercise the columns used by sign-in and checkout without reading any rows."""
         try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    UPDATE customer_accounts
-                    SET last_login_at = CURRENT_TIMESTAMP
-                    WHERE id = %s
-                    """,
-                    (customer_id,)
-                )
-                if cursor.rowcount != 1:
-                    raise DatabaseError("Customer account could not be updated")
-            connection.commit()
-        except DatabaseError:
-            connection.rollback()
-            raise
+            with self._connection() as connection, connection.cursor() as cursor:
+                cursor.execute("""SELECT a.last_login_at, a.session_version, p.revision, p.archived,
+                                  s.expires_at, j.changed_at
+                    FROM customer_accounts a, products p, desk_sessions s, stock_adjustments j
+                    LIMIT 0""")
+                cursor.execute("SELECT count(*) AS n FROM schema_migrations WHERE version BETWEEN 1 AND 7")
+                return cursor.fetchone()["n"] == 7
         except Exception as error:
-            connection.rollback()
-            raise DatabaseError("Unable to record customer sign-in") from error
-        finally:
-            connection.close()
+            raise DatabaseError("Database not ready") from error
 
-    def start_session(self, digest, customer_id, version):
+    def start_session(self, digest, customer_id, version, *, sign_in=False):
         try:
             with self._connection() as connection, connection.cursor() as cursor:
                 cursor.execute("""DELETE FROM desk_sessions WHERE token_digest IN (
@@ -827,6 +818,12 @@ class PostgresStore:
                     (token_digest, customer_id, session_version, expires_at)
                     VALUES (%s,%s,%s,CURRENT_TIMESTAMP + INTERVAL '8 hours')""",
                                (digest, customer_id, version))
+                if sign_in and customer_id:
+                    cursor.execute("""UPDATE customer_accounts SET last_login_at =
+                        GREATEST(last_login_at, CURRENT_TIMESTAMP)
+                        WHERE id=%s AND session_version=%s""", (customer_id, version))
+                    if cursor.rowcount != 1:
+                        raise DatabaseError("Account access changed")
         except Exception as error:
             raise DatabaseError("Unable to start session") from error
 

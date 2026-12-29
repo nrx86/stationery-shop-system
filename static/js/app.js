@@ -539,7 +539,7 @@ productForm.addEventListener("submit", async event => {
 async function deleteProduct(product) {
 
     const confirmed = confirm(
-        `Are you sure you want to delete "${product.name}"?`
+        `Remove "${product.name}" from stock? Its ID will stay reserved for historical sales.`
     );
 
     if (!confirmed) {

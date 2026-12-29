@@ -162,6 +162,7 @@ def pg():
     database = PostgresStore("dbname=desk_ci host=127.0.0.1 port=5432 user=postgres")
     assert database.migrate() == list(range(1, 8))
     assert database.migrate() == []
+    assert database.check_ready()
     return database
 
 
@@ -202,7 +203,12 @@ def test_postgres_constraints_concurrency_and_sessions(pg):
         conn.execute("UPDATE customer_accounts SET workspace_id='legacy-admin' WHERE id='alpha'")
     with pytest.raises(psycopg.IntegrityError), pg._connection() as conn:
         conn.execute("INSERT INTO workspaces (id,workspace_type) VALUES ('orphan','account')")
-    pg.start_session("fixture", "alpha", 1)
+    pg.record_login_failure("fixture")
+    assert pg.throttle_buckets(["fixture", "unused"])["fixture"]["attempts"] == 1
+    pg.start_session("fixture", "alpha", 1, sign_in=True)
+    rows, count = pg.list_customer_accounts()
+    assert count == 2
+    assert next(row for row in rows if row["name"] == "alpha")["last_login_at"]
     assert pg.session_identity("fixture")["workspace_id"] == "alpha"
     pg.end_session("fixture")
     assert pg.session_identity("fixture") is None
@@ -228,6 +234,7 @@ def test_browser_critical_path(pg, monkeypatch):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel="chrome")
             page = browser.new_page()
+            assert page.goto(base+"/ready").status == 200
             errors = []
             page.on("pageerror", lambda error: errors.append(error))
             for width in (375, 768, 1366):
@@ -270,6 +277,13 @@ def test_browser_critical_path(pg, monkeypatch):
             expect(page.locator("#sales-history-list")).to_contain_text("₹45.00")
             assert page.goto(base+"/admin/customers").status == 403
             page.goto(base+"/admin")
+            page.locator("#logout-btn").click()
+            page.wait_for_url(base+"/login")
+            page.locator("#email").fill("studio@example.test")
+            page.locator("#password").fill(secret)
+            page.get_by_role("button", name="Sign in", exact=True).click()
+            page.wait_for_url(base+"/admin")
+            expect(page.locator("#product-list tr")).to_have_count(5)
             page.locator("#logout-btn").click()
             page.wait_for_url(base+"/login")
             page.goto(base+"/admin/login")

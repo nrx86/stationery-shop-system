@@ -208,6 +208,38 @@ def _record_login_failure(key_digest):
     return _record_local_login_failure(key_digest)
 
 
+def _bucket(scope):
+    secret = app.config["SECRET_KEY"]
+    if isinstance(secret, str):
+        secret = secret.encode("utf-8")
+    return hmac.new(secret, scope.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _login_limits(primary, account, source=None):
+    # Limit rapid attempts at a single identity without a global administrator lockout.
+    if database_enabled():
+        entries = DATABASE_STORE.throttle_buckets([k for k in (primary, account, source) if k])
+    else:
+        entries = {key: _login_throttle_status(key) for key in (primary, account, source) if key}
+    pair = entries.get(primary)
+    if pair and pair["attempts"] >= LOGIN_ATTEMPT_LIMIT:
+        return pair
+    address = entries.get(source)
+    if address and address["attempts"] >= 25:
+        return address
+    failures = entries.get(account)
+    if failures and failures["attempts"] >= 5:
+        time.sleep(min(1.0, failures["attempts"] * 0.05))
+    return None
+
+
+def _login_failure(primary, account, source=None):
+    _record_login_failure(account)
+    if source:
+        _record_login_failure(source)
+    return _record_login_failure(primary)
+
+
 def _clear_login_failures(key_digest):
     if database_enabled():
         DATABASE_STORE.clear_login_attempts(key_digest)
@@ -270,7 +302,7 @@ def _end_session():
     session.clear()
 
 
-def _begin_session(customer=None):
+def _begin_session(customer=None, *, sign_in=False):
     _end_session()
     session.permanent = True
     session["role"] = "customer" if customer else "admin"
@@ -282,7 +314,8 @@ def _begin_session(customer=None):
         session["ticket"] = secrets.token_urlsafe(32)
         try:
             DATABASE_STORE.start_session(_session_digest(), customer["id"] if customer else None,
-                                         customer.get("session_version", 1) if customer else 1)
+                                         customer.get("session_version", 1) if customer else 1,
+                                         sign_in=sign_in)
         except DatabaseError:
             session.clear()
             raise
@@ -301,7 +334,7 @@ def storage_unavailable(error):
 def verify_identity():
     g.request_id = uuid.uuid4().hex
     role = session.get("role")
-    if request.endpoint == "static" or role is None:
+    if request.endpoint in {"static", "readiness"} or role is None:
         return
     if role == "customer" and request.endpoint in ("admin_customers", "logout"):
         return jsonify(error="Administrator access required"), 403
@@ -444,9 +477,10 @@ def login():
         }), 503
 
     throttle_key = _login_throttle_key(configured_username)
+    account_key = _bucket("administrator")
 
     try:
-        throttle = _login_throttle_status(throttle_key)
+        throttle = _login_limits(throttle_key, account_key)
     except DatabaseError:
         app.logger.error("Login throttle storage is unavailable")
         return jsonify({"error": "Login is temporarily unavailable"}), 503
@@ -466,7 +500,7 @@ def login():
 
     if not valid_credentials:
         try:
-            failure = _record_login_failure(throttle_key)
+            failure = _login_failure(throttle_key, account_key)
         except DatabaseError:
             app.logger.error("Unable to persist failed login attempt")
             return jsonify({"error": "Login is temporarily unavailable"}), 503
@@ -480,6 +514,7 @@ def login():
 
     try:
         _clear_login_failures(throttle_key)
+        _clear_login_failures(account_key)
     except DatabaseError:
         app.logger.error("Unable to clear successful login attempts")
         return jsonify({"error": "Login is temporarily unavailable"}), 503
@@ -867,11 +902,8 @@ def _create_customer(name, email, password):
 
 
 
-def _record_customer_login(customer_id):
-    """Persist the latest successful customer sign-in without exposing credentials."""
-    if database_enabled():
-        DATABASE_STORE.record_customer_login(customer_id)
-        return
+def _record_local_login(customer_id):
+    """The PostgreSQL adapter records login time with the session transaction."""
     if _is_production_environment():
         raise DatabaseError("Customer accounts require DATABASE_URL in production")
     customers = _load_local_customers()
@@ -919,6 +951,16 @@ def _find_customer_by_id(customer_id):
     if customer is None:
         return None
     return {key: customer[key] for key in ("id", "workspace_id", "session_version") if key in customer}
+
+
+@app.get("/ready")
+def readiness():
+    # Return a minimal release probe, with no identifiers or diagnostics.
+    try:
+        ready = database_enabled() and DATABASE_STORE.check_ready()
+    except DatabaseError:
+        ready = False
+    return jsonify(ready=ready), 200 if ready else 503
 
 
 @app.route("/")
@@ -984,9 +1026,15 @@ def customer_register():
         error = None
 
     if error:
+        _record_login_failure(registration_key)
         return render_template("customer_auth.html", mode="register", error=error), 400
 
     try:
+        # Limit total registration work separately from failed-form penalties.
+        volume = _record_login_failure(_bucket(f"signup-volume:{_source()}"))
+        if volume["attempts"] > 30:
+            return render_template("customer_auth.html", mode="register",
+                                   error="Registration limit reached. Please try again later."), 429
         customer = _create_customer(name, email, password)
     except DatabaseConflictError:
         _record_login_failure(registration_key)
@@ -1022,9 +1070,11 @@ def customer_login():
     email = request.form.get("email", "").strip().casefold()
     password = request.form.get("password", "")
     throttle_key = _customer_login_throttle_key(email)
+    account_key = _bucket(f"account:{email}")
+    source_key = _bucket(f"login-source:{_source()}")
 
     try:
-        throttle = _login_throttle_status(throttle_key)
+        throttle = _login_limits(throttle_key, account_key, source_key)
         if throttle and throttle["attempts"] >= LOGIN_ATTEMPT_LIMIT:
             return render_template(
                 "customer_auth.html", mode="login",
@@ -1037,7 +1087,7 @@ def customer_login():
             and check_password_hash(customer.get("password_hash", ""), password)
         )
         if not valid:
-            failure = _record_login_failure(throttle_key)
+            failure = _login_failure(throttle_key, account_key, source_key)
             if failure["attempts"] >= LOGIN_ATTEMPT_LIMIT:
                 return render_template(
                     "customer_auth.html", mode="login",
@@ -1048,7 +1098,9 @@ def customer_login():
                 error="Email or password is incorrect."
             ), 401
         _clear_login_failures(throttle_key)
-        _record_customer_login(customer["id"])
+        _clear_login_failures(account_key)
+        if not database_enabled():
+            _record_local_login(customer["id"])
     except DatabaseError:
         app.logger.error("Customer authentication storage unavailable")
         return render_template(
@@ -1056,7 +1108,7 @@ def customer_login():
             error="Sign-in is temporarily unavailable. Please try again."
         ), 503
 
-    _begin_session(customer)
+    _begin_session(customer, sign_in=True)
     return redirect(url_for("home"))
 
 
@@ -1198,6 +1250,8 @@ def get_sales():
         except (TypeError, ValueError):
             return jsonify({"error": "Page and page_size must be whole numbers"}), 400
 
+        if page > 1000000:
+            return jsonify(error="Page is too large"), 400
         if page < 1 or page_size < 1:
             return jsonify({"error": "Page and page_size must be positive"}), 400
 
