@@ -23,7 +23,12 @@
         </div>
 
         <div class="topbar-actions">
-            <span class="system-label">ADMIN WORKSPACE</span>
+            {% if session.get('role') == 'admin' %}
+                <a href="{{ url_for('admin_customers') }}" class="secondary-btn">Customer Accounts</a>
+                <span class="system-label">ADMIN WORKSPACE</span>
+            {% else %}
+                <span class="system-label">MY WORKSPACE</span>
+            {% endif %}
             <button type="button" id="logout-btn" class="secondary-btn">Log out</button>
         </div>
     </header>
