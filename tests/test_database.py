@@ -213,7 +213,7 @@ def test_migrate_applies_each_pending_version_once(monkeypatch):
     applied = store.migrate()
 
     assert applied == [2, 3, 4]
-    assert connection.applied == [2, 3]
+    assert connection.applied == [2, 3, 4]
     assert connection.committed is True
     assert connection.closed is True
     assert connection.rolled_back is False
