@@ -1,4 +1,4 @@
-# Stationery Shop Billing & Inventory System
+# Stationery Desk — Stationery Shop Billing & Inventory System
 
 A multi-user stationery shop management application built with **Python, Flask and PostgreSQL**. Users create an account, sign in, and work inside a private workspace for inventory, billing, dashboard insights and sales history.
 
@@ -19,6 +19,20 @@ A multi-user stationery shop management application built with **Python, Flask a
 </p>
 
 ---
+
+## Assignment requirements
+
+Stationery Desk v1.0 fulfills the original Python billing and inventory assignment:
+
+| Requirement | Implementation |
+|---|---|
+| Maintain product names, prices and quantities | Inventory management |
+| Display available products | Workspace product catalogue |
+| Calculate customer bills | Billing and checkout |
+| Apply discounts | Percentage or fixed discounts |
+| Prevent purchases exceeding stock | Checkout stock validation |
+| Update stock after a sale | Transactional stock deductions in PostgreSQL |
+| Generate printable or text-based bills | Receipt generation |
 
 ## Product overview
 
@@ -265,7 +279,7 @@ It does **not** currently provide a customer-facing online shopping checkout, on
 
 ## Project status
 
-**Deployed · Multi-user private workspaces · Active development**
+**v1.0 · Completed · Deployed · Multi-user private workspaces**
 
 Live application: [stationerydesk.vercel.app](https://stationerydesk.vercel.app/)  
 Source code: [github.com/nrx86/stationery-shop-system](https://github.com/nrx86/stationery-shop-system)
