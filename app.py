@@ -420,11 +420,10 @@ def _workspace_state_file():
     workspace_id = current_workspace_id()
     if workspace_id == "legacy-admin":
         return JSON_STATE_FILE
-    # Workspace IDs are generated server-side UUIDs; still validate before path use.
-    try:
-        safe_id = str(uuid.UUID(workspace_id))
-    except (ValueError, TypeError, AttributeError) as error:
-        raise DatabaseError("Invalid workspace identifier") from error
+    # Hash the opaque workspace ID so no user-controlled value reaches a path.
+    if not isinstance(workspace_id, str) or not workspace_id:
+        raise DatabaseError("Invalid workspace identifier")
+    safe_id = hashlib.sha256(workspace_id.encode("utf-8")).hexdigest()
     return JSON_WORKSPACES_DIR / f"{safe_id}.json"
 
 
