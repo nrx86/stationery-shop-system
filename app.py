@@ -773,8 +773,8 @@ def shop():
 
 
 @app.route("/account/register", methods=["GET", "POST"])
-@data_locked
 @app.route("/register", methods=["GET", "POST"])
+@data_locked
 def customer_register():
     if is_customer_authenticated():
         return redirect(url_for("home"))
@@ -849,8 +849,8 @@ def customer_register():
 
 
 @app.route("/account/login", methods=["GET", "POST"])
-@data_locked
 @app.route("/login", methods=["GET", "POST"])
+@data_locked
 def customer_login():
     if is_customer_authenticated():
         return redirect(url_for("home"))
