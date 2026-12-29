@@ -1345,3 +1345,46 @@ def test_local_workspaces_do_not_share_inventory(client, tmp_path, monkeypatch):
 
     own_inventory = first.get("/api/products")
     assert [item["id"] for item in own_inventory.get_json()] == ["A-001"]
+
+
+def test_database_customer_creation_returns_workspace_id(monkeypatch):
+    import app as app_module
+
+    captured = {}
+
+    class FakeDatabaseStore:
+        def create_customer(self, customer):
+            captured.update(customer)
+
+    monkeypatch.setattr(app_module, "database_enabled", lambda: True)
+    monkeypatch.setattr(app_module, "DATABASE_STORE", FakeDatabaseStore())
+
+    customer = app_module._create_customer(
+        "Database User", "database-user@example.com", "correct-horse-battery"
+    )
+
+    assert customer["workspace_id"] == customer["id"]
+    assert captured["workspace_id"] == customer["id"]
+    assert customer["email"] == "database-user@example.com"
+
+
+def test_customer_auth_pages_include_password_visibility_controls():
+    with app.test_client() as unauthenticated_client:
+        response = unauthenticated_client.get("/register")
+
+    html = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert 'data-password-toggle' in html
+    assert 'aria-controls="password"' in html
+    assert 'aria-controls="confirm_password"' in html
+    assert '/static/js/customer-auth.js' in html
+
+
+def test_customer_password_visibility_script_is_served():
+    with app.test_client() as unauthenticated_client:
+        response = unauthenticated_client.get("/static/js/customer-auth.js")
+
+    assert response.status_code == 200
+    javascript = response.get_data(as_text=True)
+    assert 'input.type = reveal ? "text" : "password"' in javascript
+    assert 'aria-pressed' in javascript
