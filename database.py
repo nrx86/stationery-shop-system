@@ -85,6 +85,105 @@ MIGRATIONS = (
 CREATE INDEX IF NOT EXISTS customer_accounts_created_at_idx
     ON customer_accounts (created_at DESC);""",
     ),
+    (
+        4,
+        "Workspace ownership foundation with protected legacy data",
+        """CREATE TABLE IF NOT EXISTS workspaces (
+    id TEXT PRIMARY KEY,
+    owner_account_id TEXT UNIQUE REFERENCES customer_accounts(id) ON DELETE RESTRICT,
+    workspace_type TEXT NOT NULL CHECK (workspace_type IN ('account', 'legacy')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO workspaces (id, owner_account_id, workspace_type)
+VALUES ('legacy-admin', NULL, 'legacy')
+ON CONFLICT (id) DO NOTHING;
+
+ALTER TABLE customer_accounts
+    ADD COLUMN IF NOT EXISTS workspace_id TEXT;
+
+UPDATE customer_accounts
+SET workspace_id = id
+WHERE workspace_id IS NULL;
+
+INSERT INTO workspaces (id, owner_account_id, workspace_type)
+SELECT id, id, 'account'
+FROM customer_accounts
+ON CONFLICT (id) DO NOTHING;
+
+ALTER TABLE customer_accounts
+    ALTER COLUMN workspace_id SET NOT NULL;
+
+ALTER TABLE customer_accounts
+    ADD CONSTRAINT customer_accounts_workspace_fk
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE RESTRICT;
+
+ALTER TABLE products
+    ADD COLUMN IF NOT EXISTS workspace_id TEXT;
+
+UPDATE products SET workspace_id = 'legacy-admin'
+WHERE workspace_id IS NULL;
+
+ALTER TABLE products
+    ALTER COLUMN workspace_id SET DEFAULT 'legacy-admin',
+    ALTER COLUMN workspace_id SET NOT NULL;
+
+ALTER TABLE products
+    DROP CONSTRAINT IF EXISTS products_pkey;
+
+CREATE UNIQUE INDEX IF NOT EXISTS products_workspace_id_id_uidx
+    ON products (workspace_id, id);
+
+CREATE INDEX IF NOT EXISTS products_workspace_id_idx
+    ON products (workspace_id);
+
+ALTER TABLE sales
+    ADD COLUMN IF NOT EXISTS workspace_id TEXT;
+
+UPDATE sales SET workspace_id = 'legacy-admin'
+WHERE workspace_id IS NULL;
+
+ALTER TABLE sales
+    ALTER COLUMN workspace_id SET DEFAULT 'legacy-admin',
+    ALTER COLUMN workspace_id SET NOT NULL;
+
+ALTER TABLE sales
+    DROP CONSTRAINT IF EXISTS sales_idempotency_key_key;
+
+CREATE UNIQUE INDEX IF NOT EXISTS sales_workspace_id_idempotency_uidx
+    ON sales (workspace_id, idempotency_key);
+
+CREATE INDEX IF NOT EXISTS sales_workspace_id_timestamp_idx
+    ON sales (workspace_id, sale_timestamp DESC);
+
+ALTER TABLE sale_items
+    ADD COLUMN IF NOT EXISTS workspace_id TEXT;
+
+UPDATE sale_items AS item
+SET workspace_id = sale.workspace_id
+FROM sales AS sale
+WHERE item.bill_id = sale.bill_id
+  AND item.workspace_id IS NULL;
+
+ALTER TABLE sale_items
+    ALTER COLUMN workspace_id SET DEFAULT 'legacy-admin',
+    ALTER COLUMN workspace_id SET NOT NULL;
+
+CREATE INDEX IF NOT EXISTS sale_items_workspace_id_bill_id_idx
+    ON sale_items (workspace_id, bill_id);
+
+ALTER TABLE products
+    ADD CONSTRAINT products_workspace_fk
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE RESTRICT;
+
+ALTER TABLE sales
+    ADD CONSTRAINT sales_workspace_fk
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE RESTRICT;
+
+ALTER TABLE sale_items
+    ADD CONSTRAINT sale_items_workspace_fk
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE RESTRICT;""",
+    ),
 )
 
 MIGRATION_LOCK_ID = 731948205
