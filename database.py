@@ -131,8 +131,8 @@ ALTER TABLE products
 ALTER TABLE products
     DROP CONSTRAINT IF EXISTS products_pkey;
 
-CREATE UNIQUE INDEX IF NOT EXISTS products_workspace_id_id_uidx
-    ON products (workspace_id, id);
+ALTER TABLE products
+    ADD CONSTRAINT products_pkey PRIMARY KEY (workspace_id, id);
 
 CREATE INDEX IF NOT EXISTS products_workspace_id_idx
     ON products (workspace_id);
@@ -153,6 +153,9 @@ ALTER TABLE sales
 CREATE UNIQUE INDEX IF NOT EXISTS sales_workspace_id_idempotency_uidx
     ON sales (workspace_id, idempotency_key);
 
+CREATE UNIQUE INDEX IF NOT EXISTS sales_workspace_id_bill_id_uidx
+    ON sales (workspace_id, bill_id);
+
 CREATE INDEX IF NOT EXISTS sales_workspace_id_timestamp_idx
     ON sales (workspace_id, sale_timestamp DESC);
 
@@ -171,6 +174,11 @@ ALTER TABLE sale_items
 
 CREATE INDEX IF NOT EXISTS sale_items_workspace_id_bill_id_idx
     ON sale_items (workspace_id, bill_id);
+
+ALTER TABLE sale_items
+    ADD CONSTRAINT sale_items_workspace_bill_fk
+    FOREIGN KEY (workspace_id, bill_id)
+    REFERENCES sales (workspace_id, bill_id) ON DELETE CASCADE;
 
 ALTER TABLE products
     ADD CONSTRAINT products_workspace_fk
