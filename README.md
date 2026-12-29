@@ -46,9 +46,11 @@ The legacy administrator's existing shop data is retained in a separate protecte
 
 ### Account access and private workspaces
 - Account registration with name, email and password.
+- Show/hide password controls on registration and sign-in, including independent visibility toggles for password and confirmation fields.
 - Persistent sign-in using the registered email and password.
 - Passwords are stored as Werkzeug scrypt hashes, never as plaintext.
 - Session-based authentication, CSRF protection and login/registration throttling.
+- Database-backed registration assigns the new account its own workspace identifier before the customer record is persisted.
 - A dedicated workspace is created for each account.
 - Backend data operations are scoped to the authenticated workspace.
 - One account cannot access another account's products, sales or dashboard data.
@@ -117,6 +119,7 @@ The application includes:
 - Workspace-scoped database queries and writes.
 - CSRF protection for state-changing requests.
 - Login and registration throttling.
+- Accessible password visibility controls that let users reveal or conceal password input without changing the submitted value.
 - HTTP-only and SameSite session-cookie settings, with secure cookies enabled for HTTPS deployments.
 - Parameterized PostgreSQL queries.
 - Checkout idempotency protection.
