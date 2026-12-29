@@ -531,7 +531,7 @@ def save_products(products):
 
 def read_sales():
     if database_enabled():
-        return DATABASE_STORE.list_sales()
+        return DATABASE_STORE.list_sales(current_workspace_id())
 
     sales = _load_json_state()["sales"]
     for sale in sales:
