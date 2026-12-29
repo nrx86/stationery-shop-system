@@ -226,7 +226,7 @@ def test_browser_critical_path(pg, monkeypatch):
     base = "http://127.0.0.1:" + str(host.server_port)
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
+            browser = playwright.chromium.launch(channel="chrome")
             page = browser.new_page()
             errors = []
             page.on("pageerror", lambda error: errors.append(error))
