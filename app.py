@@ -783,9 +783,9 @@ def _record_customer_login(customer_id):
     raise DatabaseError("Customer account could not be updated")
 
 
-def _format_account_timestamp(value):
+def _format_account_timestamp(value, empty_label="Unavailable"):
     if not value:
-        return "Not yet signed in" if value is None else "Unavailable"
+        return empty_label
     try:
         if isinstance(value, str):
             value = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -1034,8 +1034,12 @@ def admin_customers():
             rows.append({
                 "name": customer.get("name", "—"),
                 "email": customer.get("email", "—"),
-                "registered_at": _format_account_timestamp(customer.get("created_at")),
-                "last_login_at": _format_account_timestamp(customer.get("last_login_at")),
+                "registered_at": _format_account_timestamp(
+                    customer.get("created_at"), "Registration date unavailable"
+                ),
+                "last_login_at": _format_account_timestamp(
+                    customer.get("last_login_at"), "Not yet signed in"
+                ),
             })
         return render_template(
             "admin_customers.html", customers=rows, account_count=len(rows)
