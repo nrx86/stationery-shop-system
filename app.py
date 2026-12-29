@@ -437,8 +437,8 @@ def _save_json_state(state, state_file=None):
         with tempfile.NamedTemporaryFile(
             mode="w",
             encoding="utf-8",
-            dir=JSON_STATE_FILE.parent,
-            prefix=f".{JSON_STATE_FILE.name}.",
+            dir=state_file.parent,
+            prefix=f".{state_file.name}.",
             suffix=".tmp",
             delete=False,
         ) as temporary_file:
@@ -924,6 +924,7 @@ def customer_logout():
 
 
 @app.route("/api/storefront/products", methods=["GET"])
+@login_required
 @data_locked
 def storefront_products():
     try:
