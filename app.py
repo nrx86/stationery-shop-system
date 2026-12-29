@@ -557,7 +557,7 @@ def save_products(products):
     state_file = _workspace_state_file()
     state = _load_json_state(state_file)
     state["products"] = products
-    _save_json_state(state, state_file)
+    _persist_workspace_state(state, state_file)
 
 
 def read_sales():
@@ -577,7 +577,7 @@ def save_sales(sales):
     state_file = _workspace_state_file()
     state = _load_json_state(state_file)
     state["sales"] = sales
-    _save_json_state(state, state_file)
+    _persist_workspace_state(state, state_file)
 
 
 def validate_product(data):
