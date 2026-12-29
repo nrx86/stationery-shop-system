@@ -31,6 +31,7 @@ from database import (
     DatabaseConflictError,
     DatabaseError,
     PostgresStore,
+    DEFAULT_WORKSPACE_PRODUCTS,
 )
 
 app = Flask(__name__)
@@ -416,11 +417,12 @@ def logout():
 # GENERAL HELPERS
 # --------------------------------------------------
 
-def _workspace_state_file():
-    """Resolve a private JSON file for the authenticated workspace."""
-    if not has_request_context():
-        return JSON_STATE_FILE
-    workspace_id = current_workspace_id()
+def _workspace_state_file(workspace_id=None):
+    """Resolve a private JSON file for the authenticated or specified workspace."""
+    if workspace_id is None:
+        if not has_request_context():
+            return JSON_STATE_FILE
+        workspace_id = current_workspace_id()
     if workspace_id == "legacy-admin":
         return JSON_STATE_FILE
     # Hash the opaque workspace ID so no user-controlled value reaches a path.
@@ -746,7 +748,14 @@ def _create_customer(name, email, password):
         raise DatabaseConflictError("An account with this email already exists")
     customers.append(customer)
     _save_local_customers(customers)
-    return {key: customer[key] for key in ("id", "name", "email")}
+    workspace_file = _workspace_state_file(customer["id"])
+    _save_json_state({
+        "schema_version": JSON_STATE_VERSION,
+        "products": [dict(product) for product in DEFAULT_WORKSPACE_PRODUCTS],
+        "sales": [],
+        "starter_catalog_seeded": True,
+    }, workspace_file)
+    return {key: customer[key] for key in ("id", "name", "email", "workspace_id")}
 
 
 def _find_customer_by_email(email):
