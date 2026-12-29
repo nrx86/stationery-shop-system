@@ -271,7 +271,7 @@ def login_required(view):
             if request.path.startswith("/api/"):
                 return jsonify({"error": "Authentication required"}), 401
 
-            return redirect(url_for("login"))
+            return redirect(url_for("customer_login"))
 
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             expected_token = session.get("csrf_token")
@@ -335,7 +335,7 @@ def inject_security_context():
     return {"csrf_token": current_csrf_token()}
 
 
-@app.route("/login", methods=["GET", "POST"])
+@app.route("/admin/login", methods=["GET", "POST"])
 def login():
     if request.method == "GET":
         if is_authenticated():
@@ -763,21 +763,19 @@ def _find_customer_by_id(customer_id):
 @app.route("/")
 @data_locked
 def storefront():
-    try:
-        products = read_products()
-    except (DatabaseError, OSError, ValueError, json.JSONDecodeError):
-        app.logger.exception("Unable to load public product catalogue")
-        products = []
-    return render_template("storefront.html", products=products)
+    if is_authenticated() or is_customer_authenticated():
+        return redirect(url_for("home"))
+    return redirect(url_for("customer_login"))
 
 
 @app.route("/shop")
 def shop():
-    return redirect(url_for("storefront"))
+    return redirect(url_for("customer_login"))
 
 
 @app.route("/account/register", methods=["GET", "POST"])
 @data_locked
+@app.route("/register", methods=["GET", "POST"])
 def customer_register():
     if is_customer_authenticated():
         return redirect(url_for("home"))
@@ -853,6 +851,7 @@ def customer_register():
 
 @app.route("/account/login", methods=["GET", "POST"])
 @data_locked
+@app.route("/login", methods=["GET", "POST"])
 def customer_login():
     if is_customer_authenticated():
         return redirect(url_for("home"))
@@ -913,6 +912,7 @@ def customer_login():
 @app.route("/account")
 @customer_required
 def customer_account():
+    return redirect(url_for("home"))
     try:
         customer = _find_customer_by_id(session["customer_id"])
     except DatabaseError:
@@ -931,10 +931,11 @@ def customer_account():
 
 
 @app.route("/account/logout", methods=["POST"])
+@app.route("/logout", methods=["POST"])
 @customer_required
 def customer_logout():
     session.clear()
-    return redirect(url_for("storefront"))
+    return redirect(url_for("customer_login"))
 
 
 @app.route("/api/storefront/products", methods=["GET"])
