@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/midnight-paper.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/admin-customers.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/desk.css') }}">
+  <script src="{{ url_for('static', filename='js/desk.js') }}" defer></script>
 </head>
 <body class="accounts-page">
   <header class="topbar">
@@ -32,7 +34,7 @@
       <section class="accounts-table-card" aria-label="Registered customer accounts">
         <div class="accounts-table-header">
           <div><h2>Registered users</h2><p>Only account details are shown. Password data is never exposed.</p></div>
-          <span class="accounts-live-label"><i></i> LIVE DATABASE</span>
+          <span class="accounts-live-label"><i></i> {{ 'DATABASE' if connected else 'LOCAL FILE' }}</span>
         </div>
         {% if customers %}
           <div class="accounts-table-scroll" role="region" aria-label="Customer accounts table" tabindex="0">
@@ -44,12 +46,19 @@
                     <td><strong>{{ customer.name }}</strong></td>
                     <td>{{ customer.email }}</td>
                     <td>{{ customer.registered_at }}</td>
-                    <td><span class="login-status {{ 'login-status--pending' if customer.last_login_at == 'Not yet signed in' else '' }}">{{ customer.last_login_at }}</span></td>
+                    <td><span class="login-status {{ 'login-status--pending' if customer.last_login_at == 'No recorded sign-in' else '' }}">{{ customer.last_login_at }}</span></td>
                   </tr>
                 {% endfor %}
               </tbody>
             </table>
           </div>
+          {% if has_next or page > 1 %}
+          <nav class="directory-pages" aria-label="Account pages">
+            {% if page > 1 %}<a href="{{ url_for('admin_customers', page=page-1) }}">Previous</a>{% endif %}
+            <span>Page {{ page }}</span>
+            {% if has_next %}<a href="{{ url_for('admin_customers', page=page+1) }}">Next</a>{% endif %}
+          </nav>
+          {% endif %}
         {% else %}
           <div class="accounts-empty"><strong>No customer accounts yet</strong><p>New registrations will appear here automatically.</p></div>
         {% endif %}

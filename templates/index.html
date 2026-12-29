@@ -10,16 +10,16 @@
 
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/midnight-paper.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/motion.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/motion-template.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/desk.css') }}">
+  <script src="{{ url_for('static', filename='js/desk.js') }}" defer></script>
 </head>
 
-<body>
+<body class="desk-page" data-tab="inventory" data-role="{{ session.get('role') }}" data-cart="{{ session.get('cart_scope', '') }}">
 
     <header class="topbar">
         <div class="brand">
             <span class="brand-mark">S.</span>
-            <span>Stationery Shop</span>
+            <span>Stationery Desk</span>
         </div>
 
         <div class="topbar-actions">
@@ -33,7 +33,7 @@
         </div>
     </header>
 
-    <nav class="main-navigation" aria-label="Main navigation">
+    <nav class="main-navigation" aria-label="Main navigation" role="tablist">
 
         <button type="button" id="inventory-tab-btn" class="nav-tab active" role="tab" aria-selected="true"
             aria-controls="inventory-tab-panel">
@@ -68,7 +68,7 @@
                     <h1>Dashboard</h1>
                     <p class="subtitle">A quick view of sales and inventory performance.</p>
                 </div>
-                <div class="date-label">MIDNIGHT PAPER</div>
+                <div class="desk-vignette" aria-hidden="true">{% include "_tools.html" %}</div>
             </section>
 
             <section class="dashboard-grid" aria-label="Shop summary">
@@ -106,7 +106,7 @@
                     </p>
                 </div>
 
-                <div class="date-label">PRODUCT CATALOGUE</div>
+                <div class="desk-vignette" aria-hidden="true">{% include "_tools.html" %}</div>
             </section>
 
             <section class="inventory-section">
@@ -126,6 +126,8 @@
                     </div>
                 </div>
 
+                <input type="search" id="inventory-search" aria-label="Search inventory" aria-controls="product-list" placeholder="Search products by name or ID">
+                <p id="inventory-empty" role="status" hidden>No matching products. Try a different name or ID.</p>
                 <p class="table-scroll-hint" id="inventory-scroll-hint">Swipe horizontally to view all columns.</p>
                 <div class="table-wrapper" role="region" aria-label="Product inventory table" tabindex="0" aria-describedby="inventory-scroll-hint">
                     <table aria-label="Product inventory">
@@ -175,13 +177,13 @@
 
                     <div class="form-group">
                         <label for="product-price">Unit Price (₹)</label>
-                        <input type="number" id="product-price" name="price" min="0" step="0.01"
+                        <input type="number" id="product-price" max="9999999999.99" name="price" min="0" step="0.01"
                             placeholder="Enter price" required>
                     </div>
 
                     <div class="form-group">
                         <label for="product-quantity">Available Quantity</label>
-                        <input type="number" id="product-quantity" name="quantity" min="0" step="1"
+                        <input type="number" id="product-quantity" max="2147483647" name="quantity" min="0" step="1"
                             placeholder="Enter quantity" required>
                     </div>
 
@@ -214,7 +216,7 @@
                     </p>
                 </div>
 
-                <div class="date-label">BILLING DESK</div>
+                <div class="desk-vignette" aria-hidden="true">{% include "_tools.html" %}</div>
             </section>
 
             <section class="billing-workspace">
@@ -306,6 +308,11 @@
                         </div>
 
 
+                        <section id="recover-bill" role="alert" hidden>
+                            <p></p>
+                            <button type="button" class="primary-btn" data-retry>Retry same bill</button>
+                            <button type="button" class="secondary-btn" data-dismiss>Clear after checking</button>
+                        </section>
                         <p id="billing-message" role="status" aria-live="polite"></p>
 
                         <button type="button" id="finalize-bill-btn" class="primary-btn" aria-describedby="billing-message" disabled>
@@ -340,7 +347,7 @@
                     <h1>Sales History</h1>
                     <p class="subtitle">Review completed bills and reprint receipts.</p>
                 </div>
-                <div class="date-label">TRANSACTION LEDGER</div>
+                <div class="desk-vignette" aria-hidden="true">{% include "_tools.html" %}</div>
             </section>
 
             <section class="sales-history-section">
@@ -379,8 +386,6 @@
     </footer>
 
     <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
-    <script src="{{ url_for('static', filename='js/motion.js') }}" defer></script>
-    <script src="{{ url_for('static', filename='js/motion-template.js') }}" defer></script>
 
 </body>
 

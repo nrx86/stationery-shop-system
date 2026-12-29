@@ -223,9 +223,99 @@ ON CONFLICT (workspace_id, id) DO NOTHING;""",
         """ALTER TABLE customer_accounts
     ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;""",
     ),
+    (7, "Enforce ownership, sale references and versioned inventory", """
+ALTER TABLE products ADD COLUMN revision BIGINT NOT NULL DEFAULT 1,
+    ADD COLUMN archived BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE customer_accounts ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1,
+    ADD CONSTRAINT customer_workspace_unique UNIQUE (workspace_id),
+    ADD CONSTRAINT private_workspace_only CHECK (workspace_id <> 'legacy-admin');
+ALTER TABLE workspaces
+    ADD CONSTRAINT workspace_owner_pair UNIQUE (id, owner_account_id),
+    ADD CONSTRAINT legacy_identity CHECK (
+        (id = 'legacy-admin' AND workspace_type = 'legacy' AND owner_account_id IS NULL)
+        OR (id <> 'legacy-admin' AND workspace_type = 'account')
+    );
+ALTER TABLE customer_accounts ADD CONSTRAINT account_matches_owner
+    FOREIGN KEY (workspace_id, id) REFERENCES workspaces(id, owner_account_id)
+    DEFERRABLE INITIALLY DEFERRED;
+ALTER TABLE sale_items ADD CONSTRAINT sale_items_workspace_product_fk
+    FOREIGN KEY (workspace_id, product_id) REFERENCES products(workspace_id, id)
+    ON DELETE RESTRICT;
+CREATE INDEX sale_items_workspace_product_idx ON sale_items(workspace_id, product_id);
+CREATE INDEX login_attempt_window_idx ON login_attempts(window_started_at);
+CREATE TABLE stock_adjustments (
+    id BIGSERIAL PRIMARY KEY, workspace_id TEXT NOT NULL, product_id TEXT NOT NULL,
+    quantity_before INTEGER NOT NULL, quantity_after INTEGER NOT NULL,
+    changed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (workspace_id, product_id) REFERENCES products(workspace_id, id)
+);
+CREATE INDEX adjustment_product_idx ON stock_adjustments(workspace_id, product_id);
+ALTER TABLE sales ADD CONSTRAINT valid_bill_totals CHECK (
+    total = subtotal - discount_amount AND (discount_type <> 'percentage' OR discount_value <= 100)
+);
+ALTER TABLE sale_items ADD CONSTRAINT valid_line_total CHECK (line_total = unit_price * quantity);
+CREATE FUNCTION desk_validate_owner() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM workspaces w WHERE w.id=NEW.id AND w.workspace_type='account'
+               AND NOT EXISTS (SELECT 1 FROM customer_accounts a
+                               WHERE a.id=w.owner_account_id AND a.workspace_id=w.id)) THEN
+        RAISE EXCEPTION 'Workspace needs a matching account' USING ERRCODE = '23514';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+CREATE CONSTRAINT TRIGGER desk_workspace_owner
+    AFTER INSERT OR UPDATE ON workspaces DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION desk_validate_owner();
+CREATE TABLE desk_sessions (
+    token_digest TEXT PRIMARY KEY,
+    customer_id TEXT REFERENCES customer_accounts(id) ON DELETE CASCADE,
+    session_version INTEGER NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX desk_sessions_expiry_idx ON desk_sessions(expires_at);
+CREATE INDEX desk_sessions_customer_idx ON desk_sessions(customer_id);
+CREATE INDEX customer_accounts_directory_idx ON customer_accounts(created_at DESC, email);
+ALTER TABLE products ALTER COLUMN workspace_id DROP DEFAULT;
+ALTER TABLE sales ALTER COLUMN workspace_id DROP DEFAULT;
+ALTER TABLE sale_items ALTER COLUMN workspace_id DROP DEFAULT;
+"""),
 )
 
 MIGRATION_LOCK_ID = 731948205
+
+
+def check_replay(data, sale):
+    """Treat the persisted line snapshots as the canonical checkout request."""
+    try:
+        rows = data["items"]
+        discount = data.get("discount", {"type": "percentage", "value": 0})
+        original = {row["product_id"]: row for row in sale["items"]}
+        identical = (
+            len(rows) == len(original)
+            and len({item["id"] for item in rows}) == len(rows)
+            and all(type(item["quantity"]) is int
+                    and item["quantity"] == original[item["id"]]["quantity"]
+                    and ("expected_price" not in item or
+                         Decimal(str(item["expected_price"])) == Decimal(str(original[item["id"]]["unit_price"])))
+                    for item in rows)
+            and data["payment_method"] == sale["payment_method"]
+            and discount["type"] == sale["discount_type"]
+            and Decimal(str(discount["value"])) == Decimal(str(sale["discount_value"]))
+        )
+    except (KeyError, TypeError, InvalidOperation, ValueError):
+        identical = False
+    if not identical:
+        raise DatabaseConflictError("Checkout key already used for a different bill")
+    return {"message": "Bill already finalized", "bill": sale, "duplicate": True}
+
+
+def check_price(item, price):
+    if "expected_price" in item:
+        expected = item["expected_price"]
+        if type(expected) not in (int, float) or Decimal(str(expected)) != price:
+            raise DatabaseConflictError("Price changed. Refresh the cart and confirm the new price.")
+
 
 
 class PostgresStore:
@@ -349,6 +439,13 @@ class PostgresStore:
 
         try:
             with connection.cursor() as cursor:
+                cursor.execute("""
+                    DELETE FROM login_attempts WHERE key_digest IN (
+                        SELECT key_digest FROM login_attempts
+                        WHERE window_started_at < CURRENT_TIMESTAMP - INTERVAL '1 day'
+                        LIMIT 200 FOR UPDATE SKIP LOCKED
+                    )
+                """)
                 cursor.execute(
                     """
                     INSERT INTO login_attempts (
@@ -452,16 +549,20 @@ class PostgresStore:
             "total": str(PostgresStore._money(sale_row["total"])),
         }
 
-    def list_products(self, workspace_id):
+    def list_products(self, workspace_id, product_ids=None):
         connection = self._connection()
         try:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT id, name, price, quantity FROM products WHERE workspace_id = %s ORDER BY id",
-                    (workspace_id,)
-                )
-                rows = cursor.fetchall()
-            return [{"id": r["id"], "name": r["name"], "price": float(r["price"]), "quantity": r["quantity"]} for r in rows]
+                sql = ("SELECT id, name, price, quantity, revision FROM products "
+                       "WHERE workspace_id = %s AND NOT archived")
+                params = [workspace_id]
+                if product_ids is not None:
+                    sql += " AND id = ANY(%s)"
+                    params.append(product_ids)
+                cursor.execute(sql + " ORDER BY id", params)
+                return [{**row, "price": float(row["price"])} for row in cursor.fetchall()]
+        except Exception as error:
+            raise DatabaseError("Unable to load products") from error
         finally:
             connection.close()
 
@@ -486,17 +587,28 @@ class PostgresStore:
         connection = self._connection()
         try:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    UPDATE products SET name = %s, price = %s, quantity = %s,
-                        updated_at = CURRENT_TIMESTAMP
-                    WHERE workspace_id = %s AND id = %s
-                    """,
-                    (product["name"], product["price"], product["quantity"], workspace_id, product["id"])
-                )
-                updated = cursor.rowcount == 1
+                key = (workspace_id, product["id"])
+                cursor.execute("""SELECT revision, quantity FROM products
+                    WHERE workspace_id = %s AND id = %s AND NOT archived FOR UPDATE""", key)
+                old = cursor.fetchone()
+                if not old:
+                    return False
+                if old["revision"] != product["revision"]:
+                    raise DatabaseConflictError("Stock or product changed. Reload before saving.")
+                cursor.execute("""UPDATE products SET name=%s, price=%s, quantity=%s,
+                    revision=revision+1, updated_at=CURRENT_TIMESTAMP
+                    WHERE workspace_id=%s AND id=%s RETURNING revision""",
+                    (product["name"], product["price"], product["quantity"], *key))
+                product["revision"] = cursor.fetchone()["revision"]
+                if old["quantity"] != product["quantity"]:
+                    cursor.execute("""INSERT INTO stock_adjustments
+                        (workspace_id, product_id, quantity_before, quantity_after)
+                        VALUES (%s,%s,%s,%s)""", (*key, old["quantity"], product["quantity"]))
             connection.commit()
-            return updated
+            return True
+        except DatabaseConflictError:
+            connection.rollback()
+            raise
         except Exception as error:
             connection.rollback()
             raise DatabaseError("Unable to update product") from error
@@ -504,24 +616,20 @@ class PostgresStore:
             connection.close()
 
     def delete_product(self, product_id, workspace_id):
+        # Archive IDs permanently so historical lines cannot refer to a replacement product.
         connection = self._connection()
         try:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    DELETE FROM products WHERE workspace_id = %s AND id = %s
-                    RETURNING id, name, price, quantity
-                    """,
-                    (workspace_id, product_id)
-                )
+                cursor.execute("""UPDATE products SET archived=true, revision=revision+1,
+                    updated_at=CURRENT_TIMESTAMP WHERE workspace_id=%s AND id=%s
+                    AND NOT archived RETURNING id, name, price, quantity""",
+                    (workspace_id, product_id))
                 row = cursor.fetchone()
             connection.commit()
-            if row is None:
-                return None
-            return {"id": row["id"], "name": row["name"], "price": float(row["price"]), "quantity": row["quantity"]}
+            return {**row, "price": float(row["price"])} if row else None
         except Exception as error:
             connection.rollback()
-            raise DatabaseError("Unable to delete product") from error
+            raise DatabaseError("Unable to archive product") from error
         finally:
             connection.close()
 
@@ -555,6 +663,8 @@ class PostgresStore:
                     "sales": [self._sale_from_row(cursor, row, workspace_id, items_by_bill[row["bill_id"]]) for row in rows],
                     "total": total,
                 }
+        except Exception as error:
+            raise DatabaseError("Unable to load sales") from error
         finally:
             connection.close()
 
@@ -566,7 +676,7 @@ class PostgresStore:
                     """SELECT COUNT(*) AS product_count,
                               COUNT(*) FILTER (WHERE quantity <= 10) AS low_stock_count,
                               COALESCE(SUM(quantity), 0) AS total_units_in_stock
-                       FROM products WHERE workspace_id = %s""", (workspace_id,)
+                       FROM products WHERE workspace_id = %s AND NOT archived""", (workspace_id,)
                 )
                 inventory = cursor.fetchone()
                 cursor.execute(
@@ -584,6 +694,8 @@ class PostgresStore:
                 "total_units_sold": units["total_units_sold"],
                 "total_sales": str(self._money(summary["total_sales"])),
             }
+        except Exception as error:
+            raise DatabaseError("Unable to load dashboard") from error
         finally:
             connection.close()
 
@@ -649,7 +761,7 @@ class PostgresStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT id, name, email, password_hash, workspace_id
+                    SELECT id, name, email, password_hash, workspace_id, session_version
                     FROM customer_accounts
                     WHERE email = %s
                     """,
@@ -661,7 +773,7 @@ class PostgresStore:
         finally:
             connection.close()
 
-    def list_customer_accounts(self):
+    def list_customer_accounts(self, page=1, size=50):
         """Return safe customer account fields for the administrator view."""
         connection = self._connection()
         try:
@@ -670,10 +782,12 @@ class PostgresStore:
                     """
                     SELECT name, email, created_at, last_login_at
                     FROM customer_accounts
-                    ORDER BY created_at DESC, email ASC
-                    """
+                    ORDER BY created_at DESC, email ASC LIMIT %s OFFSET %s
+                    """, (size, (page-1)*size)
                 )
-                return cursor.fetchall()
+                rows = cursor.fetchall()
+                cursor.execute("SELECT COUNT(*) AS n FROM customer_accounts")
+                return rows, cursor.fetchone()["n"]
         except Exception as error:
             raise DatabaseError("Unable to list customer accounts") from error
         finally:
@@ -703,15 +817,49 @@ class PostgresStore:
         finally:
             connection.close()
 
+    def start_session(self, digest, customer_id, version):
+        try:
+            with self._connection() as connection, connection.cursor() as cursor:
+                cursor.execute("""DELETE FROM desk_sessions WHERE token_digest IN (
+                    SELECT token_digest FROM desk_sessions WHERE expires_at < CURRENT_TIMESTAMP
+                    LIMIT 200 FOR UPDATE SKIP LOCKED)""")
+                cursor.execute("""INSERT INTO desk_sessions
+                    (token_digest, customer_id, session_version, expires_at)
+                    VALUES (%s,%s,%s,CURRENT_TIMESTAMP + INTERVAL '8 hours')""",
+                               (digest, customer_id, version))
+        except Exception as error:
+            raise DatabaseError("Unable to start session") from error
+
+    def session_identity(self, digest):
+        try:
+            with self._connection() as connection, connection.cursor() as cursor:
+                cursor.execute("""SELECT s.customer_id, a.workspace_id FROM desk_sessions s
+                    LEFT JOIN customer_accounts a ON (a.id,a.session_version) =
+                        (s.customer_id,s.session_version)
+                    LEFT JOIN workspaces w ON (w.id,w.owner_account_id)=(a.workspace_id,a.id)
+                    WHERE s.token_digest=%s AND s.expires_at > CURRENT_TIMESTAMP
+                    AND (s.customer_id IS NULL OR w.workspace_type='account')""", (digest,))
+                return cursor.fetchone()
+        except Exception as error:
+            raise DatabaseError("Unable to verify session") from error
+
+    def end_session(self, digest):
+        try:
+            with self._connection() as connection, connection.cursor() as cursor:
+                cursor.execute("DELETE FROM desk_sessions WHERE token_digest=%s", (digest,))
+        except Exception as error:
+            raise DatabaseError("Unable to end session") from error
+
     def get_customer_by_id(self, customer_id):
         connection = self._connection()
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT id, name, email, workspace_id
-                    FROM customer_accounts
-                    WHERE id = %s
+                    SELECT a.id, a.workspace_id, a.session_version
+                    FROM customer_accounts a JOIN workspaces w
+                    ON (w.id,w.owner_account_id)=(a.workspace_id,a.id)
+                    WHERE a.id = %s AND w.workspace_type='account'
                     """,
                     (customer_id,)
                 )
@@ -736,10 +884,13 @@ class PostgresStore:
         connection = self._connection()
         try:
             with connection.cursor() as cursor:
+                # Serialize retries before looking up the bill, even with no stock left.
+                cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                               (workspace_id + ":" + idempotency_key,))
                 cursor.execute("SELECT * FROM sales WHERE workspace_id = %s AND idempotency_key = %s", (workspace_id, idempotency_key))
                 existing_sale = cursor.fetchone()
                 if existing_sale is not None:
-                    return {"message": "Bill already finalized", "bill": self._sale_from_row(cursor, existing_sale, workspace_id), "duplicate": True}
+                    return check_replay(data, self._sale_from_row(cursor, existing_sale, workspace_id))
                 quantities = {}
                 for item in items:
                     if not isinstance(item, dict):
@@ -747,7 +898,7 @@ class PostgresStore:
                     product_id, quantity = item.get("id"), item.get("quantity")
                     if not isinstance(product_id, str) or not product_id.strip():
                         raise ValueError("Invalid product ID")
-                    if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+                    if type(quantity) is not int or not 0 < quantity <= 2147483647:
                         raise ValueError("Quantity must be a whole number greater than zero")
                     if product_id in quantities:
                         raise ValueError("Duplicate product IDs are not allowed")
@@ -755,18 +906,20 @@ class PostgresStore:
                 product_ids = list(quantities)
                 placeholders = ", ".join(["%s"] * len(product_ids))
                 cursor.execute(
-                    f"SELECT id, name, price, quantity FROM products WHERE workspace_id = %s AND id IN ({placeholders}) FOR UPDATE",
+                    f"SELECT id, name, price, quantity FROM products WHERE workspace_id = %s AND NOT archived AND id IN ({placeholders}) ORDER BY id FOR UPDATE",
                     (workspace_id, *product_ids)
                 )
                 products = {row["id"]: row for row in cursor.fetchall()}
                 if len(products) != len(product_ids):
                     raise ValueError("Product not found")
                 subtotal, sale_items = Decimal("0.00"), []
-                for product_id in product_ids:
+                for item in items:
+                    product_id = item["id"]
                     product, quantity = products[product_id], quantities[product_id]
                     if quantity > product["quantity"]:
                         raise ValueError(f"Insufficient stock for {product['name']}")
                     price = self._money(product["price"])
+                    check_price(item, price)
                     line_total = (price * quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                     subtotal += line_total
                     sale_items.append({"product_id": product_id, "product_name": product["name"], "unit_price": str(price), "quantity": quantity, "line_total": str(line_total)})
@@ -786,7 +939,7 @@ class PostgresStore:
                         (workspace_id, bill_id, item["product_id"], item["product_name"], item["unit_price"], item["quantity"], item["line_total"])
                     )
                     cursor.execute(
-                        "UPDATE products SET quantity = quantity - %s, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = %s AND id = %s",
+                        "UPDATE products SET quantity = quantity - %s, revision=revision+1, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = %s AND id = %s",
                         (item["quantity"], workspace_id, item["product_id"])
                     )
             connection.commit()
@@ -794,7 +947,7 @@ class PostgresStore:
                 "idempotency_key": idempotency_key, "items": sale_items, "subtotal": str(subtotal), "discount_type": discount_type,
                 "discount_value": str(discount_value), "discount_amount": str(discount_amount), "total": str(total)}
             return {"message": "Bill finalized successfully", "bill": sale_record}
-        except ValueError:
+        except (ValueError, DatabaseConflictError):
             connection.rollback()
             raise
         except Exception as error:

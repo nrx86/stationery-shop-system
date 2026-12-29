@@ -4,18 +4,24 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#17191D">
-  <title>{{ 'Create account' if mode == 'register' else 'Customer sign in' }} | Stationery Shop</title>
+  <title>{{ 'Create account' if mode == 'register' else 'Customer sign in' }} | Stationery Desk</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/customer.css') }}">
   <script src="{{ url_for('static', filename='js/customer-auth.js') }}" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/desk.css') }}">
+  <script src="{{ url_for('static', filename='js/desk.js') }}" defer></script>
 </head>
-<body class="auth-page">
+<body class="auth-page studio-page">
+  {% include "_studio.html" %}
   <main class="auth-card">
-    <a class="store-brand" href="{{ url_for('storefront') }}"><span class="brand-mark">S.</span> Stationery Shop</a>
+    <a class="store-brand" href="{{ url_for('storefront') }}"><span class="brand-mark">S.</span> Stationery Desk</a>
     <p class="eyebrow">PRIVATE WORKSPACE</p>
     <h1>{{ 'Create your account.' if mode == 'register' else 'Welcome back.' }}</h1>
-    <p class="auth-intro">{{ 'Create your private stationery workspace. Your inventory, billing and sales stay separate from every other account.' if mode == 'register' else 'Sign in to continue to your private dashboard, inventory, billing and sales history.' }}</p>
+    <p class="auth-intro">{{ 'Start with five products and make the inventory your own.' if mode == 'register' else 'Sign in to manage your stock, bills and sales.' }}</p>
     {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
-    <form method="post" novalidate>
+    {% if storage_missing %}
+    <p role="alert">Sign-in is unavailable until a database is connected to this deployment.</p>
+    {% endif %}
+    <form method="post">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       {% if mode == 'register' %}
       <label for="name">Your name</label>
@@ -40,10 +46,9 @@
       </div>
       <p class="field-hint">Use at least 10 characters. Your password is stored as a secure hash.</p>
       {% endif %}
-      <button class="primary-link auth-submit" type="submit">{{ 'Create account' if mode == 'register' else 'Sign in' }}</button>
+      <button class="primary-link auth-submit" type="submit" {% if storage_missing %}disabled{% endif %}>{{ 'Create account' if mode == 'register' else 'Sign in' }}</button>
     </form>
     <p class="auth-switch">{% if mode == 'register' %}Already registered? <a href="{{ url_for('customer_login') }}">Sign in</a>{% else %}New here? <a href="{{ url_for('customer_register') }}">Create an account</a>{% endif %}</p>
-    <p class="auth-switch"><a href="{{ url_for('storefront') }}">← Back to sign in</a></p>
   </main>
 </body>
 </html>

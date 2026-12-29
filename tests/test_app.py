@@ -6,6 +6,19 @@ from werkzeug.security import generate_password_hash
 from app import app
 
 
+def prime(client):
+    client.get("/admin/login")
+    with client.session_transaction() as session:
+        client.environ_base["HTTP_X_CSRF_TOKEN"] = session["csrf_token"]
+
+
+@pytest.fixture(autouse=True)
+def isolated_files(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.JSON_STATE_FILE", tmp_path / "store.json")
+    monkeypatch.setattr("app.JSON_WORKSPACES_DIR", tmp_path / "workspaces")
+    monkeypatch.setattr("app.CUSTOMERS_FILE", tmp_path / "customers.json")
+
+
 @pytest.fixture
 def client(monkeypatch):
     app.config["TESTING"] = True
@@ -17,6 +30,7 @@ def client(monkeypatch):
     )
 
     with app.test_client() as test_client:
+        prime(test_client)
         response = test_client.post(
             "/admin/login",
             json={
@@ -65,7 +79,7 @@ def test_product_fields(client):
 
     products = response.get_json()
 
-    expected_fields = {"id", "name", "price", "quantity"}
+    expected_fields = {"id", "name", "price", "quantity", "revision"}
 
     for product in products:
         assert set(product.keys()) == expected_fields
@@ -267,6 +281,7 @@ def test_update_product(client, tmp_path, monkeypatch):
     products_file = create_test_products(tmp_path, monkeypatch)
 
     updated_product = {
+        "revision": 1,
         "name": "Updated Notebook",
         "price": 60.00,
         "quantity": 150
@@ -696,6 +711,7 @@ def test_login_rejects_invalid_credentials(monkeypatch):
     )
 
     with app.test_client() as unauthenticated_client:
+        prime(unauthenticated_client)
         response = unauthenticated_client.post(
             "/admin/login",
             json={
@@ -998,6 +1014,7 @@ def test_login_locks_after_five_failed_attempts(monkeypatch):
     )
 
     with app.test_client() as unauthenticated_client:
+        prime(unauthenticated_client)
         for attempt in range(4):
             response = unauthenticated_client.post(
                 "/admin/login",
@@ -1023,6 +1040,7 @@ def test_login_throttle_cannot_be_bypassed_by_changing_submitted_username(monkey
     )
 
     with app.test_client() as unauthenticated_client:
+        prime(unauthenticated_client)
         for username in ("first", "second", "third", "fourth", "fifth"):
             response = unauthenticated_client.post(
                 "/admin/login",
@@ -1041,6 +1059,7 @@ def test_successful_login_clears_local_failed_attempts(monkeypatch):
     )
 
     with app.test_client() as unauthenticated_client:
+        prime(unauthenticated_client)
         failed = unauthenticated_client.post(
             "/admin/login",
             json={"username": "admin", "password": "wrong-password"}
@@ -1065,6 +1084,7 @@ def test_production_login_throttle_fails_closed_without_shared_database(monkeypa
     )
 
     with app.test_client() as unauthenticated_client:
+        prime(unauthenticated_client)
         response = unauthenticated_client.post(
             "/admin/login",
             json={"username": "admin", "password": "wrong-password"}
@@ -1200,7 +1220,7 @@ def test_customer_registration_creates_persistent_local_account(client, tmp_path
     assert response.headers["Location"].endswith("/admin")
     with customer.session_transaction() as session:
         assert session["role"] == "customer"
-        assert session["customer_name"] == "Aarav"
+        assert "customer_name" not in session
         assert "authenticated" not in session
 
     account = customer.get("/account")

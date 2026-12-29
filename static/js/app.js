@@ -101,7 +101,61 @@ let billingCalculationRequest = 0;
 
 let checkoutInProgress = false;
 
-let checkoutId = null;
+let editingRevision;
+let inventory = [];
+const inventorySearch = document.getElementById("inventory-search");
+const isAdmin = document.body.dataset.role === "admin";
+const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
+const cartKey = "desk:pending:" + document.body.dataset.cart;
+const recovery = document.getElementById("recover-bill");
+let pendingBill = null;
+let quoteReady = false;
+
+function filterInventory() {
+    const term = inventorySearch.value.trim().toLowerCase();
+    let count = 0;
+    inventory.forEach((product, index) => {
+        const visible = [product.name, product.id].some(value => value.toLowerCase().includes(term));
+        productList.rows[index].hidden = !visible;
+        if (visible) count++;
+    });
+    productCount.textContent = term ? count + " of " + inventory.length + " products" : inventory.length + " products";
+    document.getElementById("inventory-empty").hidden = !term || count > 0;
+}
+inventorySearch.addEventListener("input", filterInventory);
+
+function storePending(value) {
+    pendingBill = value;
+    try {
+        if (value) sessionStorage.setItem(cartKey, JSON.stringify(value));
+        else sessionStorage.removeItem(cartKey);
+    } catch {
+        // Keep the same key in memory when private storage is disabled.
+    }
+}
+
+function setBillLock() {
+    const locked = checkoutInProgress || Boolean(pendingBill);
+    for (const el of [billingProductList, billingCartItems, discountTypeInput, discountValueInput, paymentMethodInput]) {
+        el.inert = locked;
+    }
+    finalizeBillBtn.disabled = locked || !quoteReady;
+    recovery.hidden = !pendingBill || checkoutInProgress;
+    if (!recovery.hidden) {
+        recovery.querySelector("p").textContent = "Confirmation missing for " +
+            pendingBill.body.items.length + " line(s) · " + pendingBill.body.payment_method +
+            " · " + pendingBill.amount + ". Check Sales History or retry this same bill.";
+    }
+}
+recovery.querySelector("[data-retry]").addEventListener("click", () => submitBill(pendingBill));
+recovery.querySelector("[data-dismiss]").addEventListener("click", () => {
+    if (!confirm("Have you checked Sales History? Clearing this bill removes its retry key.")) return;
+    storePending(null);
+    cart = [];
+    billingMessage.textContent = "";
+    setBillLock();
+    renderCart();
+});
 
 
 // ==========================================
@@ -177,6 +231,8 @@ async function loadProducts() {
         }
 
         const sortedProducts = sortProducts(products);
+        inventory = sortedProducts;
+        document.getElementById("inventory-empty").hidden = true;
 
         productList.replaceChildren();
 
@@ -263,7 +319,8 @@ async function loadProducts() {
                 deleteProduct(product);
             });
 
-            actionsCell.append(editBtn, deleteBtn);
+            actionsCell.append(editBtn);
+            if (isAdmin || !/^P00[1-5]$/.test(product.id)) actionsCell.append(deleteBtn);
 
             row.append(
                 idCell,
@@ -277,12 +334,14 @@ async function loadProducts() {
             productList.appendChild(row);
 
         });
+        filterInventory();
 
         return true;
 
     } catch (error) {
 
         productCount.textContent = "Unable to load products";
+        inventory = [];
 
         productList.replaceChildren();
 
@@ -323,8 +382,9 @@ function openAddForm() {
 
     productFormSection.hidden = false;
 
+    productIdInput.focus({preventScroll: true});
     productFormSection.scrollIntoView({
-        behavior: "smooth",
+        behavior: motionPreference.matches ? "auto" : "smooth",
         block: "start"
     });
 }
@@ -333,6 +393,7 @@ function openAddForm() {
 function openEditForm(product) {
 
     editingProductId = product.id;
+    editingRevision = product.revision;
 
     productIdInput.value = product.id;
     productNameInput.value = product.name;
@@ -348,8 +409,9 @@ function openEditForm(product) {
 
     productFormSection.hidden = false;
 
+    productNameInput.focus({preventScroll: true});
     productFormSection.scrollIntoView({
-        behavior: "smooth",
+        behavior: motionPreference.matches ? "auto" : "smooth",
         block: "start"
     });
 }
@@ -395,6 +457,9 @@ productForm.addEventListener("submit", async event => {
     };
 
     const isEditing = editingProductId !== null;
+    if (isEditing) product.revision = editingRevision;
+    if (!isEditing && inventory.some(p => p.name.toLowerCase() === product.name.toLowerCase()) &&
+        !confirm("This product name already exists. Create another product with a different ID?")) return;
 
     const url = isEditing
         ? `/api/products/${encodeURIComponent(editingProductId)}`
@@ -422,7 +487,7 @@ productForm.addEventListener("submit", async event => {
         const result = await response.json();
 
         if (!response.ok) {
-
+            if (isEditing && response.status === 409) await loadProducts();
             throw new Error(
                 result.error || "Unable to save product."
             );
@@ -441,6 +506,8 @@ productForm.addEventListener("submit", async event => {
         }
 
         closeProductForm();
+        inventorySearch.value = "";
+        filterInventory();
 
         billingProductsLoaded = false;
 
@@ -545,7 +612,7 @@ cancelFormBtn.addEventListener("click", closeProductForm);
 // ==========================================
 
 function switchTab(activeTab) {
-
+    document.body.dataset.tab = activeTab;
     const tabs = {
         inventory: [inventoryTabBtn, inventoryTabPanel],
         billing: [billingTabBtn, billingTabPanel],
@@ -558,10 +625,11 @@ function switchTab(activeTab) {
         panel.hidden = !isActive;
         button.classList.toggle("active", isActive);
         button.setAttribute("aria-selected", String(isActive));
+        button.tabIndex = isActive ? 0 : -1;
     });
 
     if (activeTab === "billing") {
-        loadBillingProducts();
+        loadBillingProducts(true);
     }
 
     if (activeTab === "dashboard") {
@@ -573,6 +641,19 @@ function switchTab(activeTab) {
     }
 }
 
+
+const tabButtons = Array.from(document.querySelectorAll(".nav-tab"));
+tabButtons.forEach((button, index) => {
+    button.tabIndex = index === 0 ? 0 : -1;
+    button.addEventListener("keydown", event => {
+        const n = tabButtons.length;
+        const next = {ArrowLeft: (index+n-1)%n, ArrowRight: (index+1)%n, Home: 0, End: n-1}[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        tabButtons[next].focus();
+        tabButtons[next].click();
+    });
+});
 
 inventoryTabBtn.addEventListener("click", () => {
     switchTab("inventory");
@@ -669,7 +750,7 @@ async function loadSalesHistory(page = salesHistoryPage) {
             const date = new Date(sale.timestamp);
             const formattedDate = Number.isNaN(date.getTime())
                 ? sale.timestamp
-                : date.toLocaleString();
+                : date.toLocaleString("en-IN", {timeZone: "Asia/Kolkata", timeZoneName: "short"});
 
             [
                 sale.bill_id,
@@ -909,7 +990,6 @@ function addToCart(product) {
 
     hideReceipt();
 
-    checkoutId = null;
 
     billingMessage.textContent = "";
 
@@ -925,6 +1005,9 @@ function addToCart(product) {
 async function renderBillSummary() {
 
     const requestId = ++billingCalculationRequest;
+    quoteReady = false;
+    setBillLock();
+    if (cart.length) billingMessage.textContent = "";
 
     // Calculate local subtotal first.
     const cartSubtotal = cart.reduce(
@@ -1006,7 +1089,7 @@ async function renderBillSummary() {
                     items: cart.map(item => ({
 
                         id: item.id,
-
+                        expected_price: item.price,
                         quantity: item.quantity
 
                     })),
@@ -1047,7 +1130,8 @@ async function renderBillSummary() {
 
         billTotal.textContent =
             formatCurrency(result.total);
-
+        quoteReady = true;
+        setBillLock();
     } catch (error) {
 
         if (requestId === billingCalculationRequest) {
@@ -1076,8 +1160,6 @@ function renderCart() {
 
     billingCartItems.replaceChildren();
 
-    finalizeBillBtn.disabled =
-        cart.length === 0 || checkoutInProgress;
 
     if (cart.length === 0) {
 
@@ -1153,7 +1235,8 @@ function renderCart() {
             `Increase ${item.name} quantity`
         );
 
-        increaseBtn.disabled = checkoutInProgress;
+        increaseBtn.disabled = checkoutInProgress ||
+            item.quantity >= (billingProducts.find(p => p.id === item.id)?.quantity ?? 0);
 
         increaseBtn.addEventListener("click", () => {
 
@@ -1204,7 +1287,7 @@ function updateCartQuantity(productId, change) {
     const newQuantity = item.quantity + change;
 
     // Prevent quantity exceeding stock.
-    if (newQuantity > Number(inventoryProduct.quantity)) {
+    if (change > 0 && newQuantity > Number(inventoryProduct.quantity)) {
 
         billingMessage.textContent =
             `Only ${inventoryProduct.quantity} units of ${item.name} are available.`;
@@ -1226,7 +1309,6 @@ function updateCartQuantity(productId, change) {
 
     hideReceipt();
 
-    checkoutId = null;
 
     billingMessage.textContent = "";
 
@@ -1282,7 +1364,7 @@ function generateReceipt(bill) {
     const billDate = new Date(bill.timestamp);
     const formattedDate = Number.isNaN(billDate.getTime())
         ? bill.timestamp
-        : billDate.toLocaleString();
+        : billDate.toLocaleString("en-IN", {timeZone: "Asia/Kolkata", timeZoneName: "short"});
 
     addMeta("Bill ID", bill.bill_id);
     addMeta("Date", formattedDate);
@@ -1393,185 +1475,58 @@ function generateReceipt(bill) {
 // ==========================================
 
 async function finalizeBill() {
-
-    if (checkoutInProgress || cart.length === 0) {
+    if (checkoutInProgress || pendingBill || !quoteReady || !cart.length) return;
+    if (!["Cash", "UPI"].includes(paymentMethodInput.value)) {
+        billingMessage.textContent = "Please select a payment method.";
         return;
     }
-
-    const paymentMethod = paymentMethodInput.value;
-
-    if (!["Cash", "UPI"].includes(paymentMethod)) {
-
-        billingMessage.textContent =
-            "Please select a valid payment method.";
-
-        return;
-    }
-
-const rawDiscountValue = discountValueInput.value.trim();
-
-if (rawDiscountValue === "") {
-
-    billingMessage.textContent =
-        "Please enter a discount value before finalizing the bill.";
-
-    discountValueInput.focus();
-
-    return;
+    await submitBill({
+        key: crypto.randomUUID(),
+        amount: billTotal.textContent,
+        body: {
+            items: cart.map(({id, quantity, price}) => ({id, quantity, expected_price: price})),
+            discount: {type: discountTypeInput.value, value: Number(discountValueInput.value)},
+            payment_method: paymentMethodInput.value
+        }
+    });
 }
 
-const discountValue = Number(rawDiscountValue);
-
-if (
-    !Number.isFinite(discountValue) ||
-    discountValue < 0
-) {
-
-    billingMessage.textContent =
-        "Please enter a valid discount value.";
-
-    discountValueInput.focus();
-
-    return;
-}
-
-
-    if (
-        discountTypeInput.value === "percentage" &&
-        discountValue > 100
-    ) {
-
-        billingMessage.textContent =
-            "Percentage discount cannot exceed 100%.";
-
-        return;
-    }
-
+async function submitBill(attempt) {
+    if (checkoutInProgress || !attempt) return;
     checkoutInProgress = true;
-
-    if (!checkoutId) {
-        checkoutId = window.crypto?.randomUUID?.() ||
-            `checkout-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    }
-
-    finalizeBillBtn.disabled = true;
-
-    finalizeBillBtn.textContent = "Processing...";
-
+    billingCalculationRequest++;
+    storePending(attempt);
+    setBillLock();
+    finalizeBillBtn.textContent = "Processing…";
     billingMessage.textContent = "";
-
     try {
-
-        const response = await fetch(
-            "/api/billing/checkout",
-            {
-
-                method: "POST",
-
-                headers: csrfHeaders({
-                    "Content-Type": "application/json",
-                    "Idempotency-Key": checkoutId
-                }),
-
-                body: JSON.stringify({
-
-                    items: cart.map(item => ({
-
-                        id: item.id,
-
-                        quantity: item.quantity
-
-                    })),
-
-                    discount: {
-
-                        type: discountTypeInput.value,
-
-                        value: discountValue
-
-                    },
-
-                    payment_method: paymentMethod
-
-                })
-
-            }
-        );
-
+        const response = await fetch("/api/billing/checkout", {
+            method: "POST",
+            headers: csrfHeaders({"Content-Type": "application/json", "Idempotency-Key": attempt.key}),
+            body: JSON.stringify(attempt.body)
+        });
         const result = await response.json();
-
         if (!response.ok) {
-
-            throw new Error(
-                result.error || "Checkout failed."
-            );
-
+            if (response.status === 400 || response.status === 409) storePending(null);
+            throw new Error(result.error || "Could not confirm the sale.");
         }
-
-        if (!result.bill || !result.bill.bill_id) {
-
-            throw new Error(
-                "Checkout response did not contain a valid bill."
-            );
-
-        }
-
-        // Checkout succeeded. Preserve the bill before refreshing.
-        const completedBill = result.bill;
-
+        if (!result.bill?.bill_id) throw new Error("No receipt received.");
+        storePending(null);
         cart = [];
-
-        checkoutId = null;
-
+        quoteReady = false;
         discountValueInput.value = "0";
-
-        billingMessage.textContent =
-            "Bill finalized successfully!";
-
-        generateReceipt(completedBill);
-
-        // Refresh inventory and billing data.
-        billingProductsLoaded = false;
-
-        try {
-
-            await loadProducts();
-
-            await loadBillingProducts(true);
-            await loadDashboard();
-            await loadSalesHistory();
-
-        } catch (refreshError) {
-
-            console.error(
-                "Post-checkout refresh error:",
-                refreshError
-            );
-
-            billingMessage.textContent =
-                "Bill completed successfully, but inventory refresh failed. Please refresh the page.";
-
-        }
-
-    } catch (error) {
-
-        billingMessage.textContent = error.message;
-
-        console.error(
-            "Checkout error:",
-            error
-        );
-
-    } finally {
-
-        checkoutInProgress = false;
-
-        finalizeBillBtn.textContent = "Finalize Bill";
-
+        billingMessage.textContent = result.duplicate ? "Existing receipt recovered." : "Bill finalized successfully!";
         renderCart();
-
+        generateReceipt(result.bill);
+        billingProductsLoaded = false;
+        await Promise.all([loadProducts(), loadBillingProducts(true)]);
+    } catch (error) {
+        billingMessage.textContent = pendingBill ? "Confirmation unavailable. Keep this tab open." : error.message;
+    } finally {
+        checkoutInProgress = false;
+        finalizeBillBtn.textContent = "Finalize Bill";
+        setBillLock();
     }
-
 }
 
 
@@ -1580,223 +1535,14 @@ if (
 // ==========================================
 
 function printReceipt() {
-
-    if (receiptSection.hidden) {
-        return;
-    }
-
-    const printWindow = window.open(
-        "",
-        "_blank",
-        "width=500,height=700"
-    );
-
-    if (!printWindow) {
-
-        billingMessage.textContent =
-            "Printing popup was blocked. Please allow popups for this site.";
-
-        return;
-    }
-
-    const receiptHTML = receiptContent.innerHTML;
-
-    printWindow.document.open();
-
-    printWindow.document.write(`
-
-        <!DOCTYPE html>
-
-        <html lang="en">
-
-        <head>
-
-            <meta charset="UTF-8">
-
-            <meta name="viewport"
-                  content="width=device-width, initial-scale=1.0">
-
-            <title>Sales Receipt</title>
-
-            <style>
-
-                * {
-                    box-sizing: border-box;
-                }
-
-                body {
-                    font-family: Arial, sans-serif;
-                    color: #222;
-                    background: #fff;
-                    max-width: 640px;
-                    margin: 30px auto;
-                    padding: 20px;
-                }
-
-                h2, h3, p {
-                    margin: 10px 0;
-                }
-
-                h2, h3 {
-                    text-align: center;
-                    overflow-wrap: anywhere;
-                }
-
-                h2 {
-                    font-size: 22px;
-                    letter-spacing: 1px;
-                }
-
-                p {
-                    font-size: 13px;
-                    line-height: 1.5;
-                    overflow-wrap: anywhere;
-                    word-break: normal;
-                }
-
-                hr {
-                    border: none;
-                    border-top: 1px dashed #777;
-                    margin: 15px 0;
-                }
-
-
-                .receipt-paper {
-                    max-width: 640px;
-                    margin: 0 auto;
-                    padding: 28px;
-                    border: 1px solid #ddd2c1;
-                    background: #fffdf8;
-                    color: #252a31;
-                }
-                .receipt-header { text-align: center; }
-                .receipt-brand-mark {
-                    display: inline-grid;
-                    place-items: center;
-                    width: 34px;
-                    height: 34px;
-                    border: 1px solid #b58b5a;
-                    color: #8d6b42;
-                    font: 22px Georgia, serif;
-                }
-                .receipt-kicker {
-                    color: #8d6b42;
-                    font-size: 10px;
-                    font-weight: 700;
-                    letter-spacing: 1.6px;
-                }
-                .receipt-meta {
-                    display: grid;
-                    grid-template-columns: repeat(3, minmax(0, 1fr));
-                    gap: 12px;
-                    margin: 22px 0;
-                    padding: 14px;
-                    background: #f3eee3;
-                }
-                .receipt-meta-item dt {
-                    color: #77766f;
-                    font-size: 9px;
-                    font-weight: 700;
-                    text-transform: uppercase;
-                }
-                .receipt-meta-item dd {
-                    margin: 4px 0 0;
-                    font-size: 11px;
-                    overflow-wrap: anywhere;
-                }
-                .receipt-items-table {
-                    width: 100%;
-                    border-collapse: collapse;
-                    table-layout: fixed;
-                }
-                .receipt-items-table th,
-                .receipt-items-table td {
-                    padding: 9px 5px;
-                    border-bottom: 1px solid #e2daca;
-                    font-size: 11px;
-                    text-align: left;
-                    overflow-wrap: anywhere;
-                }
-                .receipt-items-table th {
-                    color: #77766f;
-                    font-size: 9px;
-                    text-transform: uppercase;
-                }
-                .receipt-items-table th:first-child,
-                .receipt-items-table td:first-child { width: 42%; }
-                .receipt-number { text-align: right !important; }
-                .receipt-totals {
-                    width: min(100%, 280px);
-                    margin: 20px 0 0 auto;
-                }
-                .receipt-total-row {
-                    display: flex;
-                    justify-content: space-between;
-                    gap: 16px;
-                    padding: 6px 0;
-                    font-size: 12px;
-                }
-                .receipt-total-row--grand {
-                    margin-top: 7px;
-                    padding-top: 12px;
-                    border-top: 1px solid #b58b5a;
-                    font-size: 16px;
-                    font-weight: 700;
-                }
-                .receipt-footer {
-                    margin-top: 24px;
-                    text-align: center;
-                }
-                .receipt-footer small { color: #77766f; }
-                @media (max-width: 520px) {
-                    .receipt-paper { padding: 18px 12px; }
-                    .receipt-meta { grid-template-columns: 1fr; gap: 8px; }
-                    .receipt-items-table th,
-                    .receipt-items-table td { padding: 8px 3px; font-size: 10px; }
-                }
-
-                @media print {
-
-                    body {
-                        margin: 0;
-                        padding: 10px;
-                    }
-
-                }
-
-            </style>
-
-        </head>
-
-        <body>
-
-            ${receiptHTML}
-
-            <script>
-
-                window.onload = function () {
-
-                    window.print();
-
-                };
-
-                window.onafterprint = function () {
-
-                    window.close();
-
-                };
-
-            <\/script>
-
-        </body>
-
-        </html>
-
-    `);
-
-    printWindow.document.close();
-
+    if (receiptSection.hidden || !receiptContent.querySelector(".receipt-items-table")) return;
+    const sheet = receiptContent.firstElementChild.cloneNode(true);
+    sheet.id = "print-sheet";
+    document.getElementById("print-sheet")?.remove();
+    document.body.append(sheet);
+    window.print();
 }
+window.addEventListener("afterprint", () => document.getElementById("print-sheet")?.remove());
 
 
 // ==========================================
@@ -1815,7 +1561,6 @@ discountTypeInput.addEventListener(
 
         hideReceipt();
 
-        checkoutId = null;
 
         renderBillSummary();
 
@@ -1829,7 +1574,6 @@ discountValueInput.addEventListener(
 
         hideReceipt();
 
-        checkoutId = null;
 
         renderBillSummary();
 
@@ -1841,7 +1585,7 @@ paymentMethodInput.addEventListener(
     "change",
     () => {
         hideReceipt();
-        checkoutId = null;
+
     }
 );
 
@@ -1852,19 +1596,20 @@ printReceiptBtn.addEventListener(
 );
 
 
-logoutBtn.addEventListener(
-    "click",
-    async () => {
-        const response = await fetch("/logout", {
-            method: "POST",
-            headers: csrfHeaders()
+logoutBtn.addEventListener("click", async () => {
+    logoutBtn.disabled = true;
+    try {
+        const response = await fetch(isAdmin ? "/admin/logout" : "/logout", {
+            method: "POST", headers: csrfHeaders()
         });
-
-        if (response.ok) {
-            window.location.assign("/login");
-        }
+        if (!response.ok) throw new Error();
+        storePending(null);
+        window.location.replace(isAdmin ? "/admin/login" : "/login");
+    } catch {
+        logoutBtn.disabled = false;
+        alert("Sign out failed. Please retry before leaving this device.");
     }
-);
+});
 
 
 // ==========================================
@@ -1873,11 +1618,13 @@ logoutBtn.addEventListener(
 
 async function initializeApp() {
 
+    try {
+        const attempt = JSON.parse(sessionStorage.getItem(cartKey));
+        if (attempt?.key && attempt.body?.items?.length) pendingBill = attempt;
+    } catch { /* Storage unavailable */ }
+    if (pendingBill) switchTab("billing");
+    setBillLock();
     await loadProducts();
-
-    await loadBillingProducts();
-
-    renderCart();
 
 }
 
