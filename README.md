@@ -22,7 +22,7 @@ A multi-user stationery shop management application built with **Python, Flask a
 
 ## Product overview
 
-Stationery Shop brings everyday shop operations into one browser-based workspace. Each registered account receives its own private workspace, so its products, stock levels, sales and dashboard data remain separate from other accounts.
+Stationery Shop brings everyday shop operations into one browser-based workspace. Each registered account receives its own private workspace, pre-populated with the same five starter products. Products, stock levels, sales and dashboard data remain separate between accounts.
 
 ### How it works
 
@@ -51,7 +51,9 @@ The legacy administrator's existing shop data is retained in a separate protecte
 - Passwords are stored as Werkzeug scrypt hashes, never as plaintext.
 - Session-based authentication, CSRF protection and login/registration throttling.
 - Database-backed registration assigns the new account its own workspace identifier before the customer record is persisted.
-- A dedicated workspace is created for each account.
+- A dedicated workspace is created for each account and initialized with five starter products.
+- Existing customer workspaces are also provisioned with the five-product starter catalogue.
+- Starter inventory is scoped to the customer's workspace; the legacy administrator's sales and workspace are not copied or exposed.
 - Backend data operations are scoped to the authenticated workspace.
 - One account cannot access another account's products, sales or dashboard data.
 
@@ -62,6 +64,7 @@ The legacy administrator's existing shop data is retained in a separate protecte
 
 ### Product inventory
 - View products, identifiers, prices and available quantities.
+- Every customer workspace starts with the same five starter products, including workspaces created by new registrations and existing customer accounts.
 - Add, edit and delete product records.
 - Monitor low-stock items.
 - Keep inventory changes within the active workspace.
@@ -100,11 +103,11 @@ The legacy administrator's existing shop data is retained in a separate protecte
 
 Each account is associated with a workspace. Products, sales and sale items carry a workspace identifier, and database operations filter by the active authenticated workspace. Composite constraints keep related sales and sale-item records within the same workspace.
 
-The pre-existing administrator/shop records are assigned to the protected `legacy-admin` workspace. New customer accounts do not inherit or see those records; each receives an initially separate workspace.
+The pre-existing administrator/shop records remain assigned to the protected `legacy-admin` workspace. New customer accounts do not inherit or see the administrator's workspace or sales; each receives its own workspace and five starter product records. Existing customer workspaces are provisioned with the same starter catalogue without importing legacy administrator sales.
 
 ### Storage modes
 
-- **Local development:** When `DATABASE_URL` is not set, the application stores the legacy administrator data in the canonical `data/store.json` file. Account workspaces use separate hashed workspace files under `data/workspaces/`; a new account workspace starts empty.
+- **Local development:** When `DATABASE_URL` is not set, the application stores the legacy administrator data in the canonical `data/store.json` file. Account workspaces use separate hashed workspace files under `data/workspaces/`; customer workspaces are initialized with the five starter products.
 - **Production:** When `DATABASE_URL` is set, account, product, sale, sale-item, checkout, dashboard and sales-history operations use PostgreSQL. Checkout and stock deductions are handled transactionally.
 
 Schema changes are versioned and applied explicitly. Normal application startup and requests do not run schema migrations automatically.
@@ -220,7 +223,8 @@ The GitHub Actions workflow runs the backend test suite with Python 3.13 and che
 
 ## Deployment
 
-The production application is hosted on Vercel:
+The production application is hosted on Vercel. Production database migration v5 has been applied, and the five-product starter catalogue is provisioned for existing customer workspaces and new registrations:
+
 
 **[https://stationerydesk.vercel.app](https://stationerydesk.vercel.app)**
 
