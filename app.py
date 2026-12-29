@@ -11,6 +11,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
 from pathlib import Path
@@ -740,6 +741,8 @@ def _create_customer(name, email, password):
         # Customer workspaces use the account ID as their stable workspace ID.
         # Include it in the returned record as well as the database insert payload.
         "workspace_id": None,
+        "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "last_login_at": None,
         "password_hash": generate_password_hash(password, method="scrypt"),
     }
     customer["workspace_id"] = customer["id"]
@@ -761,6 +764,36 @@ def _create_customer(name, email, password):
         "starter_catalog_seeded": True,
     }, workspace_file)
     return {key: customer[key] for key in ("id", "name", "email", "workspace_id")}
+
+
+
+def _record_customer_login(customer_id):
+    """Persist the latest successful customer sign-in without exposing credentials."""
+    if database_enabled():
+        DATABASE_STORE.record_customer_login(customer_id)
+        return
+    if _is_production_environment():
+        raise DatabaseError("Customer accounts require DATABASE_URL in production")
+    customers = _load_local_customers()
+    for customer in customers:
+        if customer.get("id") == customer_id:
+            customer["last_login_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+            _save_local_customers(customers)
+            return
+    raise DatabaseError("Customer account could not be updated")
+
+
+def _format_account_timestamp(value, empty_label="Unavailable"):
+    if not value:
+        return empty_label
+    try:
+        if isinstance(value, str):
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=ZoneInfo("UTC"))
+        return value.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%d %b %Y, %I:%M %p")
+    except (TypeError, ValueError, OverflowError):
+        return "Unavailable"
 
 
 def _find_customer_by_email(email):
@@ -922,6 +955,7 @@ def customer_login():
                 error="Email or password is incorrect."
             ), 401
         _clear_login_failures(throttle_key)
+        _record_customer_login(customer["id"])
     except DatabaseError:
         app.logger.exception("Customer authentication storage unavailable")
         return render_template(
@@ -979,6 +1013,43 @@ def storefront_products():
 @login_required
 def home():
     return render_template("index.html")
+
+
+@app.route("/admin/customers")
+@login_required
+@data_locked
+def admin_customers():
+    # Customer sessions share the workspace UI, but must never inspect other accounts.
+    if not is_authenticated():
+        return jsonify({"error": "Administrator access required"}), 403
+    try:
+        if database_enabled():
+            customers = DATABASE_STORE.list_customer_accounts()
+        elif _is_production_environment():
+            raise DatabaseError("Customer accounts require DATABASE_URL in production")
+        else:
+            customers = _load_local_customers()
+        rows = []
+        for customer in customers:
+            rows.append({
+                "name": customer.get("name", "—"),
+                "email": customer.get("email", "—"),
+                "registered_at": _format_account_timestamp(
+                    customer.get("created_at"), "Registration date unavailable"
+                ),
+                "last_login_at": _format_account_timestamp(
+                    customer.get("last_login_at"), "Not yet signed in"
+                ),
+            })
+        return render_template(
+            "admin_customers.html", customers=rows, account_count=len(rows)
+        )
+    except (DatabaseError, OSError, ValueError, json.JSONDecodeError):
+        app.logger.exception("Administrator customer account list failed")
+        return render_template(
+            "admin_customers.html", customers=[], account_count=0,
+            error="Customer accounts are temporarily unavailable."
+        ), 503
 
 
 # --------------------------------------------------

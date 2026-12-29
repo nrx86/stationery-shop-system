@@ -217,6 +217,12 @@ CROSS JOIN (VALUES
 ) AS starter(id, name, price, quantity)
 ON CONFLICT (workspace_id, id) DO NOTHING;""",
     ),
+    (
+        6,
+        "Track successful customer sign-ins",
+        """ALTER TABLE customer_accounts
+    ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;""",
+    ),
 )
 
 MIGRATION_LOCK_ID = 731948205
@@ -652,6 +658,48 @@ class PostgresStore:
                 return cursor.fetchone()
         except Exception as error:
             raise DatabaseError("Unable to find customer account") from error
+        finally:
+            connection.close()
+
+    def list_customer_accounts(self):
+        """Return safe customer account fields for the administrator view."""
+        connection = self._connection()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT name, email, created_at, last_login_at
+                    FROM customer_accounts
+                    ORDER BY created_at DESC, email ASC
+                    """
+                )
+                return cursor.fetchall()
+        except Exception as error:
+            raise DatabaseError("Unable to list customer accounts") from error
+        finally:
+            connection.close()
+
+    def record_customer_login(self, customer_id):
+        connection = self._connection()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE customer_accounts
+                    SET last_login_at = CURRENT_TIMESTAMP
+                    WHERE id = %s
+                    """,
+                    (customer_id,)
+                )
+                if cursor.rowcount != 1:
+                    raise DatabaseError("Customer account could not be updated")
+            connection.commit()
+        except DatabaseError:
+            connection.rollback()
+            raise
+        except Exception as error:
+            connection.rollback()
+            raise DatabaseError("Unable to record customer sign-in") from error
         finally:
             connection.close()
 

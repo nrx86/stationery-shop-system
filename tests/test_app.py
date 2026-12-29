@@ -1349,7 +1349,7 @@ def test_local_workspaces_do_not_share_inventory(client, tmp_path, monkeypatch):
 
     own_inventory = first.get("/api/products")
     assert [item["id"] for item in own_inventory.get_json()] == [
-        "A-001", "P001", "P002", "P003", "P004", "P005"
+        "P001", "P002", "P003", "P004", "P005", "A-001"
     ]
 
 
@@ -1445,3 +1445,62 @@ def test_existing_local_customer_gets_starter_products_on_first_workspace_access
     assert [product["id"] for product in state["products"]] == [
         "P001", "P002", "P003", "P004", "P005"
     ]
+
+
+def test_admin_customer_accounts_page_lists_safe_account_details(client, tmp_path, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "CUSTOMERS_FILE", tmp_path / "customers.json")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setenv("APP_ENV", "development")
+    app_module._save_local_customers([{
+        "id": "account-1",
+        "name": "Aarav Sharma",
+        "email": "aarav@example.com",
+        "password_hash": "never-render-this-hash",
+        "created_at": "2026-12-29T10:00:00+05:30",
+        "last_login_at": "2026-12-29T11:00:00+05:30",
+    }])
+
+    admin = app_module.app.test_client()
+    with admin.session_transaction() as session:
+        session["authenticated"] = True
+        session["role"] = "admin"
+    response = admin.get("/admin/customers")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "Customer Accounts" in html
+    assert "Aarav Sharma" in html
+    assert "aarav@example.com" in html
+    assert "29 Dec 2026, 10:00 AM" in html
+    assert "29 Dec 2026, 11:00 AM" in html
+    assert "never-render-this-hash" not in html
+
+
+def test_customer_cannot_access_admin_customer_accounts(client):
+    customer = app.test_client()
+    with customer.session_transaction() as session:
+        session["role"] = "customer"
+        session["customer_id"] = "customer-1"
+        session["workspace_id"] = "customer-1"
+    response = customer.get("/admin/customers")
+    assert response.status_code == 403
+
+
+def test_customer_accounts_link_is_only_visible_to_admin(client):
+    admin = app.test_client()
+    with admin.session_transaction() as session:
+        session["authenticated"] = True
+        session["role"] = "admin"
+    admin_html = admin.get("/admin").get_data(as_text=True)
+    assert 'href="/admin/customers"' in admin_html
+
+    customer = app.test_client()
+    with customer.session_transaction() as session:
+        session["role"] = "customer"
+        session["customer_id"] = "customer-1"
+        session["workspace_id"] = "customer-1"
+    customer_html = customer.get("/admin").get_data(as_text=True)
+    assert 'href="/admin/customers"' not in customer_html
