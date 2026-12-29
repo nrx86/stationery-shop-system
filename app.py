@@ -237,6 +237,17 @@ def is_authenticated():
 def is_customer_authenticated():
     return isinstance(session.get("customer_id"), str) and session.get("role") == "customer"
 
+def current_workspace_id():
+    """Return the authenticated principal's isolated workspace identifier."""
+    if is_customer_authenticated():
+        workspace_id = session.get("workspace_id")
+        if isinstance(workspace_id, str) and workspace_id:
+            return workspace_id
+        raise DatabaseError("Customer workspace is not available")
+    if is_authenticated():
+        return "legacy-admin"
+    raise DatabaseError("Authentication required")
+
 
 def customer_required(view):
     @wraps(view)
@@ -255,7 +266,7 @@ def customer_required(view):
 def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
-        if not is_authenticated():
+        if not (is_authenticated() or is_customer_authenticated()):
             if request.path.startswith("/api/"):
                 return jsonify({"error": "Authentication required"}), 401
 
@@ -494,7 +505,7 @@ def _load_json_state():
 
 def read_products():
     if database_enabled():
-        return DATABASE_STORE.list_products()
+        return DATABASE_STORE.list_products(current_workspace_id())
 
     products = _load_json_state()["products"]
     normalized_products = []
@@ -691,7 +702,7 @@ def _create_customer(name, email, password):
     }
     if database_enabled():
         DATABASE_STORE.create_customer(customer)
-        return {key: customer[key] for key in ("id", "name", "email")}
+        return {key: customer[key] for key in ("id", "name", "email", "workspace_id")}
     if _is_production_environment():
         raise DatabaseError("Customer accounts require DATABASE_URL in production")
     customers = _load_local_customers()
@@ -724,7 +735,7 @@ def _find_customer_by_id(customer_id):
     )
     if customer is None:
         return None
-    return {key: customer.get(key) for key in ("id", "name", "email")}
+    return {key: customer.get(key) for key in ("id", "name", "email", "workspace_id")}
 
 
 @app.route("/")
@@ -747,7 +758,7 @@ def shop():
 @data_locked
 def customer_register():
     if is_customer_authenticated():
-        return redirect(url_for("customer_account"))
+        return redirect(url_for("home"))
     if request.method == "GET":
         return render_template("customer_auth.html", mode="register")
     if not secrets.compare_digest(
@@ -812,16 +823,17 @@ def customer_register():
     session.clear()
     session["role"] = "customer"
     session["customer_id"] = customer["id"]
+    session["workspace_id"] = customer.get("workspace_id") or customer["id"]
     session["customer_name"] = customer["name"]
     session["csrf_token"] = secrets.token_urlsafe(32)
-    return redirect(url_for("customer_account"))
+    return redirect(url_for("home"))
 
 
 @app.route("/account/login", methods=["GET", "POST"])
 @data_locked
 def customer_login():
     if is_customer_authenticated():
-        return redirect(url_for("customer_account"))
+        return redirect(url_for("home"))
     if request.method == "GET":
         return render_template("customer_auth.html", mode="login")
     if not secrets.compare_digest(
@@ -873,7 +885,7 @@ def customer_login():
     session["customer_id"] = customer["id"]
     session["customer_name"] = customer["name"]
     session["csrf_token"] = secrets.token_urlsafe(32)
-    return redirect(url_for("customer_account"))
+    return redirect(url_for("home"))
 
 
 @app.route("/account")
@@ -941,7 +953,7 @@ def home():
 def get_products():
     try:
         if database_enabled():
-            return jsonify(DATABASE_STORE.list_products()), 200
+            return jsonify(DATABASE_STORE.list_products(current_workspace_id())), 200
 
         products = read_products()
         return jsonify(products), 200
@@ -987,7 +999,7 @@ def get_sales():
         page_size = min(page_size, 100)
 
         if database_enabled():
-            result = DATABASE_STORE.list_sales(page=page, page_size=page_size)
+            result = DATABASE_STORE.list_sales(current_workspace_id(), page=page, page_size=page_size)
             sales = result["sales"]
             total = result["total"]
         else:
@@ -1029,7 +1041,7 @@ def get_sales():
 def get_dashboard():
     try:
         if database_enabled():
-            return jsonify(DATABASE_STORE.dashboard()), 200
+            return jsonify(DATABASE_STORE.dashboard(current_workspace_id())), 200
 
         products = read_products()
         sales = read_sales()
@@ -1285,7 +1297,7 @@ def checkout():
     if database_enabled():
         try:
             return jsonify(DATABASE_STORE.checkout(
-                data, idempotency_key, calculate_discount
+                data, idempotency_key, calculate_discount, current_workspace_id()
             )), 200
         except DatabaseConflictError as error:
             return jsonify({"error": str(error)}), 409
@@ -1499,7 +1511,7 @@ def add_product():
 
     if database_enabled():
         try:
-            DATABASE_STORE.add_product(product)
+            DATABASE_STORE.add_product(product, current_workspace_id())
             return jsonify({
                 "message": "Product added successfully",
                 "product": product
@@ -1570,7 +1582,7 @@ def update_product(product_id):
 
     if database_enabled():
         try:
-            if not DATABASE_STORE.update_product(product):
+            if not DATABASE_STORE.update_product(product, current_workspace_id()):
                 return jsonify({"error": "Product not found"}), 404
 
             return jsonify({
@@ -1622,7 +1634,7 @@ def update_product(product_id):
 def delete_product(product_id):
     if database_enabled():
         try:
-            deleted_product = DATABASE_STORE.delete_product(product_id)
+            deleted_product = DATABASE_STORE.delete_product(product_id, current_workspace_id())
 
             if deleted_product is None:
                 return jsonify({"error": "Product not found"}), 404
