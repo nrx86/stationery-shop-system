@@ -632,14 +632,14 @@ class PostgresStore:
         connection = self._connection()
         try:
             with connection.cursor() as cursor:
-                # Create the private workspace and its owner in one transaction.
-                # The workspace ID is the account ID, so ownership is deterministic.
+                # Insert the workspace first without its owner to satisfy the
+                # circular account/workspace foreign keys during registration.
                 cursor.execute(
                     """
                     INSERT INTO workspaces (id, owner_account_id, workspace_type)
-                    VALUES (%s, %s, 'account')
+                    VALUES (%s, NULL, 'account')
                     """,
-                    (customer["id"], customer["id"])
+                    (customer["id"],)
                 )
                 cursor.execute(
                     """
@@ -655,6 +655,14 @@ class PostgresStore:
                         customer["password_hash"],
                         customer["id"],
                     )
+                )
+                cursor.execute(
+                    """
+                    UPDATE workspaces
+                    SET owner_account_id = %s
+                    WHERE id = %s AND owner_account_id IS NULL
+                    """,
+                    (customer["id"], customer["id"])
                 )
             connection.commit()
         except Exception as error:
