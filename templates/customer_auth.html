@@ -10,9 +10,9 @@
 <body class="auth-page">
   <main class="auth-card">
     <a class="store-brand" href="{{ url_for('storefront') }}"><span class="brand-mark">S.</span> Stationery Shop</a>
-    <p class="eyebrow">CUSTOMER ACCOUNT</p>
+    <p class="eyebrow">PRIVATE WORKSPACE</p>
     <h1>{{ 'Create your account.' if mode == 'register' else 'Welcome back.' }}</h1>
-    <p class="auth-intro">{{ 'Create an account once, then use the same email and password whenever you return.' if mode == 'register' else 'Sign in with the email and password you chose when registering.' }}</p>
+    <p class="auth-intro">{{ 'Create your private stationery workspace. Your inventory, billing and sales stay separate from every other account.' if mode == 'register' else 'Sign in to continue to your private dashboard, inventory, billing and sales history.' }}</p>
     {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
     <form method="post" novalidate>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -32,7 +32,7 @@
       <button class="primary-link auth-submit" type="submit">{{ 'Create account' if mode == 'register' else 'Sign in' }}</button>
     </form>
     <p class="auth-switch">{% if mode == 'register' %}Already registered? <a href="{{ url_for('customer_login') }}">Sign in</a>{% else %}New here? <a href="{{ url_for('customer_register') }}">Create an account</a>{% endif %}</p>
-    <p class="auth-switch"><a href="{{ url_for('storefront') }}">← Back to the store</a></p>
+    <p class="auth-switch"><a href="{{ url_for('storefront') }}">← Back to sign in</a></p>
   </main>
 </body>
 </html>

@@ -85,6 +85,113 @@ MIGRATIONS = (
 CREATE INDEX IF NOT EXISTS customer_accounts_created_at_idx
     ON customer_accounts (created_at DESC);""",
     ),
+    (
+        4,
+        "Workspace ownership foundation with protected legacy data",
+        """CREATE TABLE IF NOT EXISTS workspaces (
+    id TEXT PRIMARY KEY,
+    owner_account_id TEXT UNIQUE REFERENCES customer_accounts(id) ON DELETE RESTRICT,
+    workspace_type TEXT NOT NULL CHECK (workspace_type IN ('account', 'legacy')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO workspaces (id, owner_account_id, workspace_type)
+VALUES ('legacy-admin', NULL, 'legacy')
+ON CONFLICT (id) DO NOTHING;
+
+ALTER TABLE customer_accounts
+    ADD COLUMN IF NOT EXISTS workspace_id TEXT;
+
+UPDATE customer_accounts
+SET workspace_id = id
+WHERE workspace_id IS NULL;
+
+INSERT INTO workspaces (id, owner_account_id, workspace_type)
+SELECT id, id, 'account'
+FROM customer_accounts
+ON CONFLICT (id) DO NOTHING;
+
+ALTER TABLE customer_accounts
+    ALTER COLUMN workspace_id SET NOT NULL;
+
+ALTER TABLE customer_accounts
+    ADD CONSTRAINT customer_accounts_workspace_fk
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE RESTRICT;
+
+ALTER TABLE products
+    ADD COLUMN IF NOT EXISTS workspace_id TEXT;
+
+UPDATE products SET workspace_id = 'legacy-admin'
+WHERE workspace_id IS NULL;
+
+ALTER TABLE products
+    ALTER COLUMN workspace_id SET DEFAULT 'legacy-admin',
+    ALTER COLUMN workspace_id SET NOT NULL;
+
+ALTER TABLE products
+    DROP CONSTRAINT IF EXISTS products_pkey;
+
+ALTER TABLE products
+    ADD CONSTRAINT products_pkey PRIMARY KEY (workspace_id, id);
+
+CREATE INDEX IF NOT EXISTS products_workspace_id_idx
+    ON products (workspace_id);
+
+ALTER TABLE sales
+    ADD COLUMN IF NOT EXISTS workspace_id TEXT;
+
+UPDATE sales SET workspace_id = 'legacy-admin'
+WHERE workspace_id IS NULL;
+
+ALTER TABLE sales
+    ALTER COLUMN workspace_id SET DEFAULT 'legacy-admin',
+    ALTER COLUMN workspace_id SET NOT NULL;
+
+ALTER TABLE sales
+    DROP CONSTRAINT IF EXISTS sales_idempotency_key_key;
+
+CREATE UNIQUE INDEX IF NOT EXISTS sales_workspace_id_idempotency_uidx
+    ON sales (workspace_id, idempotency_key);
+
+CREATE UNIQUE INDEX IF NOT EXISTS sales_workspace_id_bill_id_uidx
+    ON sales (workspace_id, bill_id);
+
+CREATE INDEX IF NOT EXISTS sales_workspace_id_timestamp_idx
+    ON sales (workspace_id, sale_timestamp DESC);
+
+ALTER TABLE sale_items
+    ADD COLUMN IF NOT EXISTS workspace_id TEXT;
+
+UPDATE sale_items AS item
+SET workspace_id = sale.workspace_id
+FROM sales AS sale
+WHERE item.bill_id = sale.bill_id
+  AND item.workspace_id IS NULL;
+
+ALTER TABLE sale_items
+    ALTER COLUMN workspace_id SET DEFAULT 'legacy-admin',
+    ALTER COLUMN workspace_id SET NOT NULL;
+
+CREATE INDEX IF NOT EXISTS sale_items_workspace_id_bill_id_idx
+    ON sale_items (workspace_id, bill_id);
+
+ALTER TABLE sale_items
+    ADD CONSTRAINT sale_items_workspace_bill_fk
+    FOREIGN KEY (workspace_id, bill_id)
+    REFERENCES sales (workspace_id, bill_id) ON DELETE CASCADE;
+
+ALTER TABLE products
+    ADD CONSTRAINT products_workspace_fk
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE RESTRICT;
+
+ALTER TABLE sales
+    ADD CONSTRAINT sales_workspace_fk
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE RESTRICT;
+
+ALTER TABLE sale_items
+    ADD CONSTRAINT sale_items_workspace_fk
+    FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE RESTRICT;""",
+    ),
 )
 
 MIGRATION_LOCK_ID = 731948205
@@ -280,24 +387,22 @@ class PostgresStore:
         return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     @staticmethod
-    def _sale_from_row(cursor, sale_row, item_rows=None):
+    def _sale_from_row(cursor, sale_row, workspace_id, item_rows=None):
         if item_rows is None:
             cursor.execute(
                 """
                 SELECT product_id, product_name, unit_price, quantity, line_total
                 FROM sale_items
-                WHERE bill_id = %s
+                WHERE workspace_id = %s AND bill_id = %s
                 ORDER BY id
                 """,
-                (sale_row["bill_id"],)
+                (workspace_id, sale_row["bill_id"])
             )
             item_rows = cursor.fetchall()
 
         return {
             "bill_id": sale_row["bill_id"],
-            "timestamp": sale_row["sale_timestamp"].isoformat(
-                timespec="seconds"
-            ),
+            "timestamp": sale_row["sale_timestamp"].isoformat(timespec="seconds"),
             "payment_method": sale_row["payment_method"],
             "idempotency_key": sale_row["idempotency_key"],
             "items": [
@@ -307,8 +412,7 @@ class PostgresStore:
                     "unit_price": str(PostgresStore._money(item["unit_price"])),
                     "quantity": item["quantity"],
                     "line_total": str(PostgresStore._money(item["line_total"])),
-                }
-                for item in item_rows
+                } for item in item_rows
             ],
             "subtotal": str(PostgresStore._money(sale_row["subtotal"])),
             "discount_type": sale_row["discount_type"],
@@ -317,48 +421,26 @@ class PostgresStore:
             "total": str(PostgresStore._money(sale_row["total"])),
         }
 
-    def list_products(self):
+    def list_products(self, workspace_id):
         connection = self._connection()
-
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
-                    """
-                    SELECT id, name, price, quantity
-                    FROM products
-                    ORDER BY id
-                    """
+                    "SELECT id, name, price, quantity FROM products WHERE workspace_id = %s ORDER BY id",
+                    (workspace_id,)
                 )
                 rows = cursor.fetchall()
-
-            return [
-                {
-                    "id": row["id"],
-                    "name": row["name"],
-                    "price": float(row["price"]),
-                    "quantity": row["quantity"],
-                }
-                for row in rows
-            ]
+            return [{"id": r["id"], "name": r["name"], "price": float(r["price"]), "quantity": r["quantity"]} for r in rows]
         finally:
             connection.close()
 
-    def add_product(self, product):
+    def add_product(self, product, workspace_id):
         connection = self._connection()
-
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
-                    """
-                    INSERT INTO products (id, name, price, quantity)
-                    VALUES (%s, %s, %s, %s)
-                    """,
-                    (
-                        product["id"],
-                        product["name"],
-                        product["price"],
-                        product["quantity"],
-                    )
+                    "INSERT INTO products (workspace_id, id, name, price, quantity) VALUES (%s, %s, %s, %s, %s)",
+                    (workspace_id, product["id"], product["name"], product["price"], product["quantity"])
                 )
             connection.commit()
         except Exception as error:
@@ -369,24 +451,17 @@ class PostgresStore:
         finally:
             connection.close()
 
-    def update_product(self, product):
+    def update_product(self, product, workspace_id):
         connection = self._connection()
-
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    UPDATE products
-                    SET name = %s, price = %s, quantity = %s,
+                    UPDATE products SET name = %s, price = %s, quantity = %s,
                         updated_at = CURRENT_TIMESTAMP
-                    WHERE id = %s
+                    WHERE workspace_id = %s AND id = %s
                     """,
-                    (
-                        product["name"],
-                        product["price"],
-                        product["quantity"],
-                        product["id"],
-                    )
+                    (product["name"], product["price"], product["quantity"], workspace_id, product["id"])
                 )
                 updated = cursor.rowcount == 1
             connection.commit()
@@ -397,117 +472,79 @@ class PostgresStore:
         finally:
             connection.close()
 
-    def delete_product(self, product_id):
+    def delete_product(self, product_id, workspace_id):
         connection = self._connection()
-
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    DELETE FROM products
-                    WHERE id = %s
+                    DELETE FROM products WHERE workspace_id = %s AND id = %s
                     RETURNING id, name, price, quantity
                     """,
-                    (product_id,)
+                    (workspace_id, product_id)
                 )
                 row = cursor.fetchone()
             connection.commit()
-
             if row is None:
                 return None
-
-            return {
-                "id": row["id"],
-                "name": row["name"],
-                "price": float(row["price"]),
-                "quantity": row["quantity"],
-            }
+            return {"id": row["id"], "name": row["name"], "price": float(row["price"]), "quantity": row["quantity"]}
         except Exception as error:
             connection.rollback()
             raise DatabaseError("Unable to delete product") from error
         finally:
             connection.close()
 
-    def list_sales(self, page=1, page_size=50):
+    def list_sales(self, workspace_id, page=1, page_size=50):
         page = max(1, int(page))
         page_size = max(1, min(int(page_size), 100))
         offset = (page - 1) * page_size
         connection = self._connection()
-
         try:
             with connection.cursor() as cursor:
-                cursor.execute("SELECT COUNT(*) AS total FROM sales")
+                cursor.execute("SELECT COUNT(*) AS total FROM sales WHERE workspace_id = %s", (workspace_id,))
                 total = cursor.fetchone()["total"]
-
                 cursor.execute(
-                    """
-                    SELECT *
-                    FROM sales
-                    ORDER BY sale_timestamp DESC, bill_id DESC
-                    LIMIT %s OFFSET %s
-                    """,
-                    (page_size, offset)
+                    "SELECT * FROM sales WHERE workspace_id = %s ORDER BY sale_timestamp DESC, bill_id DESC LIMIT %s OFFSET %s",
+                    (workspace_id, page_size, offset)
                 )
                 rows = cursor.fetchall()
-
                 items_by_bill = {row["bill_id"]: [] for row in rows}
                 if rows:
                     bill_ids = list(items_by_bill)
                     placeholders = ", ".join(["%s"] * len(bill_ids))
                     cursor.execute(
-                        f"""
-                        SELECT bill_id, product_id, product_name,
-                               unit_price, quantity, line_total
-                        FROM sale_items
-                        WHERE bill_id IN ({placeholders})
-                        ORDER BY bill_id, id
-                        """,
-                        tuple(bill_ids)
+                        f"""SELECT bill_id, product_id, product_name, unit_price, quantity, line_total
+                            FROM sale_items WHERE workspace_id = %s AND bill_id IN ({placeholders})
+                            ORDER BY bill_id, id""",
+                        (workspace_id, *bill_ids)
                     )
                     for item in cursor.fetchall():
                         items_by_bill[item["bill_id"]].append(item)
-
                 return {
-                    "sales": [
-                        self._sale_from_row(cursor, row, items_by_bill[row["bill_id"]])
-                        for row in rows
-                    ],
+                    "sales": [self._sale_from_row(cursor, row, workspace_id, items_by_bill[row["bill_id"]]) for row in rows],
                     "total": total,
                 }
         finally:
             connection.close()
 
-    def dashboard(self):
+    def dashboard(self, workspace_id):
         connection = self._connection()
-
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
-                    """
-                    SELECT COUNT(*) AS product_count,
-                           COUNT(*) FILTER (WHERE quantity <= 10)
-                               AS low_stock_count,
-                           COALESCE(SUM(quantity), 0) AS total_units_in_stock
-                    FROM products
-                    """
+                    """SELECT COUNT(*) AS product_count,
+                              COUNT(*) FILTER (WHERE quantity <= 10) AS low_stock_count,
+                              COALESCE(SUM(quantity), 0) AS total_units_in_stock
+                       FROM products WHERE workspace_id = %s""", (workspace_id,)
                 )
                 inventory = cursor.fetchone()
                 cursor.execute(
-                    """
-                    SELECT COUNT(*) AS sale_count,
-                           COALESCE(SUM(total), 0) AS total_sales
-                    FROM sales
-                    """
+                    "SELECT COUNT(*) AS sale_count, COALESCE(SUM(total), 0) AS total_sales FROM sales WHERE workspace_id = %s",
+                    (workspace_id,)
                 )
                 summary = cursor.fetchone()
-                cursor.execute(
-                    """
-                    SELECT COALESCE(SUM(quantity), 0) AS total_units_sold
-                    FROM sale_items
-                    """
-                )
+                cursor.execute("SELECT COALESCE(SUM(quantity), 0) AS total_units_sold FROM sale_items WHERE workspace_id = %s", (workspace_id,))
                 units = cursor.fetchone()
-
             return {
                 "product_count": inventory["product_count"],
                 "low_stock_count": inventory["low_stock_count"],
@@ -525,12 +562,37 @@ class PostgresStore:
         connection = self._connection()
         try:
             with connection.cursor() as cursor:
+                # Insert the workspace first without its owner to satisfy the
+                # circular account/workspace foreign keys during registration.
                 cursor.execute(
                     """
-                    INSERT INTO customer_accounts (id, name, email, password_hash)
-                    VALUES (%s, %s, %s, %s)
+                    INSERT INTO workspaces (id, owner_account_id, workspace_type)
+                    VALUES (%s, NULL, 'account')
                     """,
-                    (customer["id"], customer["name"], customer["email"], customer["password_hash"])
+                    (customer["id"],)
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO customer_accounts (
+                        id, name, email, password_hash, workspace_id
+                    )
+                    VALUES (%s, %s, %s, %s, %s)
+                    """,
+                    (
+                        customer["id"],
+                        customer["name"],
+                        customer["email"],
+                        customer["password_hash"],
+                        customer["id"],
+                    )
+                )
+                cursor.execute(
+                    """
+                    UPDATE workspaces
+                    SET owner_account_id = %s
+                    WHERE id = %s AND owner_account_id IS NULL
+                    """,
+                    (customer["id"], customer["id"])
                 )
             connection.commit()
         except Exception as error:
@@ -547,7 +609,7 @@ class PostgresStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT id, name, email, password_hash
+                    SELECT id, name, email, password_hash, workspace_id
                     FROM customer_accounts
                     WHERE email = %s
                     """,
@@ -565,7 +627,7 @@ class PostgresStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT id, name, email
+                    SELECT id, name, email, workspace_id
                     FROM customer_accounts
                     WHERE id = %s
                     """,
@@ -578,195 +640,90 @@ class PostgresStore:
             connection.close()
 
 
-    def checkout(self, data, idempotency_key, calculate_discount):
+    def checkout(self, data, idempotency_key, calculate_discount, workspace_id):
         items = data.get("items")
-        discount = data.get(
-            "discount",
-            {"type": "percentage", "value": 0}
-        )
+        discount = data.get("discount", {"type": "percentage", "value": 0})
         payment_method = data.get("payment_method")
-
         if payment_method not in ("Cash", "UPI"):
             raise ValueError("Payment method must be Cash or UPI")
-
         if not isinstance(items, list) or not items:
             raise ValueError("At least one cart item is required")
-
         if not isinstance(discount, dict):
             raise ValueError("Invalid discount data")
-
-        discount_type = discount.get("type")
-        discount_value = discount.get("value")
+        discount_type, discount_value = discount.get("type"), discount.get("value")
         connection = self._connection()
-
         try:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT * FROM sales WHERE idempotency_key = %s",
-                    (idempotency_key,)
-                )
+                cursor.execute("SELECT * FROM sales WHERE workspace_id = %s AND idempotency_key = %s", (workspace_id, idempotency_key))
                 existing_sale = cursor.fetchone()
-
                 if existing_sale is not None:
-                    return {
-                        "message": "Bill already finalized",
-                        "bill": self._sale_from_row(cursor, existing_sale),
-                        "duplicate": True,
-                    }
-
-                product_ids = []
+                    return {"message": "Bill already finalized", "bill": self._sale_from_row(cursor, existing_sale, workspace_id), "duplicate": True}
                 quantities = {}
-
                 for item in items:
                     if not isinstance(item, dict):
                         raise ValueError("Invalid cart item")
-
-                    product_id = item.get("id")
-                    quantity = item.get("quantity")
-
+                    product_id, quantity = item.get("id"), item.get("quantity")
                     if not isinstance(product_id, str) or not product_id.strip():
                         raise ValueError("Invalid product ID")
-                    if (
-                        isinstance(quantity, bool)
-                        or not isinstance(quantity, int)
-                        or quantity <= 0
-                    ):
+                    if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
                         raise ValueError("Quantity must be a whole number greater than zero")
                     if product_id in quantities:
                         raise ValueError("Duplicate product IDs are not allowed")
-
-                    product_ids.append(product_id)
                     quantities[product_id] = quantity
-
+                product_ids = list(quantities)
                 placeholders = ", ".join(["%s"] * len(product_ids))
                 cursor.execute(
-                    f"""
-                    SELECT id, name, price, quantity
-                    FROM products
-                    WHERE id IN ({placeholders})
-                    FOR UPDATE
-                    """,
-                    tuple(product_ids)
+                    f"SELECT id, name, price, quantity FROM products WHERE workspace_id = %s AND id IN ({placeholders}) FOR UPDATE",
+                    (workspace_id, *product_ids)
                 )
                 products = {row["id"]: row for row in cursor.fetchall()}
-
                 if len(products) != len(product_ids):
                     raise ValueError("Product not found")
-
-                subtotal = Decimal("0.00")
-                sale_items = []
-
+                subtotal, sale_items = Decimal("0.00"), []
                 for product_id in product_ids:
-                    product = products[product_id]
-                    quantity = quantities[product_id]
-
+                    product, quantity = products[product_id], quantities[product_id]
                     if quantity > product["quantity"]:
-                        raise ValueError(
-                            f"Insufficient stock for {product['name']}"
-                        )
-
+                        raise ValueError(f"Insufficient stock for {product['name']}")
                     price = self._money(product["price"])
-                    line_total = (price * quantity).quantize(
-                        Decimal("0.01"), rounding=ROUND_HALF_UP
-                    )
+                    line_total = (price * quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                     subtotal += line_total
-                    sale_items.append({
-                        "product_id": product_id,
-                        "product_name": product["name"],
-                        "unit_price": str(price),
-                        "quantity": quantity,
-                        "line_total": str(line_total),
-                    })
-
-                subtotal = subtotal.quantize(
-                    Decimal("0.01"), rounding=ROUND_HALF_UP
-                )
-                discount_value, discount_amount, total = calculate_discount(
-                    subtotal, discount_type, discount_value
-                )
-                bill_id = f"BILL-{uuid.uuid4().hex[:10].upper()}"
-                timestamp = datetime.now().astimezone()
-
+                    sale_items.append({"product_id": product_id, "product_name": product["name"], "unit_price": str(price), "quantity": quantity, "line_total": str(line_total)})
+                subtotal = subtotal.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                discount_value, discount_amount, total = calculate_discount(subtotal, discount_type, discount_value)
+                bill_id, timestamp = f"BILL-{uuid.uuid4().hex[:10].upper()}", datetime.now().astimezone()
                 cursor.execute(
-                    """
-                    INSERT INTO sales (
-                        bill_id, idempotency_key, sale_timestamp,
-                        payment_method, subtotal, discount_type,
-                        discount_value, discount_amount, total
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    """,
-                    (
-                        bill_id,
-                        idempotency_key,
-                        timestamp,
-                        payment_method,
-                        subtotal,
-                        discount_type,
-                        discount_value,
-                        discount_amount,
-                        total,
-                    )
+                    """INSERT INTO sales (workspace_id, bill_id, idempotency_key, sale_timestamp, payment_method,
+                       subtotal, discount_type, discount_value, discount_amount, total)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (workspace_id, bill_id, idempotency_key, timestamp, payment_method, subtotal, discount_type, discount_value, discount_amount, total)
                 )
-
-                for sale_item in sale_items:
+                for item in sale_items:
                     cursor.execute(
-                        """
-                        INSERT INTO sale_items (
-                            bill_id, product_id, product_name,
-                            unit_price, quantity, line_total
-                        )
-                        VALUES (%s, %s, %s, %s, %s, %s)
-                        """,
-                        (
-                            bill_id,
-                            sale_item["product_id"],
-                            sale_item["product_name"],
-                            sale_item["unit_price"],
-                            sale_item["quantity"],
-                            sale_item["line_total"],
-                        )
+                        """INSERT INTO sale_items (workspace_id, bill_id, product_id, product_name, unit_price, quantity, line_total)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                        (workspace_id, bill_id, item["product_id"], item["product_name"], item["unit_price"], item["quantity"], item["line_total"])
                     )
-
                     cursor.execute(
-                        """
-                        UPDATE products
-                        SET quantity = quantity - %s,
-                            updated_at = CURRENT_TIMESTAMP
-                        WHERE id = %s
-                        """,
-                        (sale_item["quantity"], sale_item["product_id"])
+                        "UPDATE products SET quantity = quantity - %s, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = %s AND id = %s",
+                        (item["quantity"], workspace_id, item["product_id"])
                     )
-
             connection.commit()
-            sale_record = {
-                "bill_id": bill_id,
-                "timestamp": timestamp.isoformat(timespec="seconds"),
-                "payment_method": payment_method,
-                "idempotency_key": idempotency_key,
-                "items": sale_items,
-                "subtotal": str(subtotal),
-                "discount_type": discount_type,
-                "discount_value": str(discount_value),
-                "discount_amount": str(discount_amount),
-                "total": str(total),
-            }
-            return {
-                "message": "Bill finalized successfully",
-                "bill": sale_record,
-            }
+            sale_record = {"bill_id": bill_id, "timestamp": timestamp.isoformat(timespec="seconds"), "payment_method": payment_method,
+                "idempotency_key": idempotency_key, "items": sale_items, "subtotal": str(subtotal), "discount_type": discount_type,
+                "discount_value": str(discount_value), "discount_amount": str(discount_amount), "total": str(total)}
+            return {"message": "Bill finalized successfully", "bill": sale_record}
         except ValueError:
             connection.rollback()
             raise
         except Exception as error:
             connection.rollback()
             if error.__class__.__name__ == "UniqueViolation":
-                raise DatabaseConflictError(
-                    "A checkout with this idempotency key already exists"
-                ) from error
+                raise DatabaseConflictError("A checkout with this idempotency key already exists") from error
             raise DatabaseError("Unable to complete checkout") from error
         finally:
             connection.close()
+
+
 
 
 if __name__ == "__main__":

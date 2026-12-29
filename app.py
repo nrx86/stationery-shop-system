@@ -23,6 +23,7 @@ from flask import (
     request,
     session,
     url_for,
+    has_request_context,
 )
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -200,6 +201,7 @@ BASE_DIR = Path(__file__).resolve().parent
 PRODUCTS_FILE = BASE_DIR / "data" / "products.json"  # Legacy import source only.
 SALES_FILE = BASE_DIR / "data" / "sales.json"  # Legacy import source only.
 JSON_STATE_FILE = BASE_DIR / "data" / "store.json"
+JSON_WORKSPACES_DIR = BASE_DIR / "data" / "workspaces"
 CUSTOMERS_FILE = BASE_DIR / "data" / "customers.json"
 JSON_STATE_VERSION = 1
 DATABASE_STORE = PostgresStore()
@@ -237,6 +239,17 @@ def is_authenticated():
 def is_customer_authenticated():
     return isinstance(session.get("customer_id"), str) and session.get("role") == "customer"
 
+def current_workspace_id():
+    """Return the authenticated principal's isolated workspace identifier."""
+    if is_customer_authenticated():
+        workspace_id = session.get("workspace_id")
+        if isinstance(workspace_id, str) and workspace_id:
+            return workspace_id
+        raise DatabaseError("Customer workspace is not available")
+    if is_authenticated():
+        return "legacy-admin"
+    raise DatabaseError("Authentication required")
+
 
 def customer_required(view):
     @wraps(view)
@@ -255,11 +268,11 @@ def customer_required(view):
 def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
-        if not is_authenticated():
+        if not (is_authenticated() or is_customer_authenticated()):
             if request.path.startswith("/api/"):
                 return jsonify({"error": "Authentication required"}), 401
 
-            return redirect(url_for("login"))
+            return redirect(url_for("customer_login"))
 
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             expected_token = session.get("csrf_token")
@@ -323,7 +336,7 @@ def inject_security_context():
     return {"csrf_token": current_csrf_token()}
 
 
-@app.route("/login", methods=["GET", "POST"])
+@app.route("/admin/login", methods=["GET", "POST"])
 def login():
     if request.method == "GET":
         if is_authenticated():
@@ -392,7 +405,7 @@ def login():
     return redirect(url_for("home"))
 
 
-@app.route("/logout", methods=["POST"])
+@app.route("/admin/logout", methods=["POST"])
 @login_required
 def logout():
     session.clear()
@@ -403,17 +416,32 @@ def logout():
 # GENERAL HELPERS
 # --------------------------------------------------
 
-def _save_json_state(state):
-    """Persist products and sales as one atomically replaced JSON document."""
-    JSON_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+def _workspace_state_file():
+    """Resolve a private JSON file for the authenticated workspace."""
+    if not has_request_context():
+        return JSON_STATE_FILE
+    workspace_id = current_workspace_id()
+    if workspace_id == "legacy-admin":
+        return JSON_STATE_FILE
+    # Hash the opaque workspace ID so no user-controlled value reaches a path.
+    if not isinstance(workspace_id, str) or not workspace_id:
+        raise DatabaseError("Invalid workspace identifier")
+    safe_id = hashlib.sha256(workspace_id.encode("utf-8")).hexdigest()
+    return JSON_WORKSPACES_DIR / f"{safe_id}.json"
+
+
+def _save_json_state(state, state_file=None):
+    """Persist one workspace state as an atomically replaced JSON document."""
+    state_file = state_file or _workspace_state_file()
+    state_file.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = None
 
     try:
         with tempfile.NamedTemporaryFile(
             mode="w",
             encoding="utf-8",
-            dir=JSON_STATE_FILE.parent,
-            prefix=f".{JSON_STATE_FILE.name}.",
+            dir=state_file.parent,
+            prefix=f".{state_file.name}.",
             suffix=".tmp",
             delete=False,
         ) as temporary_file:
@@ -422,10 +450,10 @@ def _save_json_state(state):
             temporary_file.flush()
             os.fsync(temporary_file.fileno())
 
-        os.replace(temporary_path, JSON_STATE_FILE)
+        os.replace(temporary_path, state_file)
 
         if os.name != "nt":
-            directory_fd = os.open(JSON_STATE_FILE.parent, os.O_RDONLY)
+            directory_fd = os.open(state_file.parent, os.O_RDONLY)
             try:
                 os.fsync(directory_fd)
             finally:
@@ -439,9 +467,22 @@ def _save_json_state(state):
         raise
 
 
-def _load_json_state():
-    """Load canonical state, importing legacy split files once when necessary."""
-    if not JSON_STATE_FILE.exists():
+def _persist_workspace_state(state, state_file):
+    # Preserve the legacy helper call shape for existing test hooks and callers.
+    if state_file == JSON_STATE_FILE:
+        _save_json_state(state)
+    else:
+        _save_json_state(state, state_file)
+
+
+def _load_json_state(state_file=None):
+    """Load only the active workspace state; never import legacy data into accounts."""
+    state_file = state_file or _workspace_state_file()
+    if not state_file.exists():
+        if state_file != JSON_STATE_FILE:
+            state = {"schema_version": JSON_STATE_VERSION, "products": [], "sales": []}
+            _save_json_state(state, state_file)
+            return state
         if not PRODUCTS_FILE.exists():
             raise FileNotFoundError(PRODUCTS_FILE)
 
@@ -459,10 +500,10 @@ def _load_json_state():
             "products": legacy_products,
             "sales": legacy_sales,
         }
-        _save_json_state(state)
+        _save_json_state(state, state_file)
         return state
 
-    with open(JSON_STATE_FILE, "r", encoding="utf-8") as file:
+    with open(state_file, "r", encoding="utf-8") as file:
         state = json.load(file)
 
     if not isinstance(state, dict):
@@ -494,7 +535,7 @@ def _load_json_state():
 
 def read_products():
     if database_enabled():
-        return DATABASE_STORE.list_products()
+        return DATABASE_STORE.list_products(current_workspace_id())
 
     products = _load_json_state()["products"]
     normalized_products = []
@@ -513,14 +554,15 @@ def read_products():
 
 
 def save_products(products):
-    state = _load_json_state()
+    state_file = _workspace_state_file()
+    state = _load_json_state(state_file)
     state["products"] = products
-    _save_json_state(state)
+    _persist_workspace_state(state, state_file)
 
 
 def read_sales():
     if database_enabled():
-        return DATABASE_STORE.list_sales()
+        return DATABASE_STORE.list_sales(current_workspace_id())
 
     sales = _load_json_state()["sales"]
     for sale in sales:
@@ -532,9 +574,10 @@ def read_sales():
 
 
 def save_sales(sales):
-    state = _load_json_state()
+    state_file = _workspace_state_file()
+    state = _load_json_state(state_file)
     state["sales"] = sales
-    _save_json_state(state)
+    _persist_workspace_state(state, state_file)
 
 
 def validate_product(data):
@@ -691,7 +734,7 @@ def _create_customer(name, email, password):
     }
     if database_enabled():
         DATABASE_STORE.create_customer(customer)
-        return {key: customer[key] for key in ("id", "name", "email")}
+        return {key: customer[key] for key in ("id", "name", "email", "workspace_id")}
     if _is_production_environment():
         raise DatabaseError("Customer accounts require DATABASE_URL in production")
     customers = _load_local_customers()
@@ -724,30 +767,28 @@ def _find_customer_by_id(customer_id):
     )
     if customer is None:
         return None
-    return {key: customer.get(key) for key in ("id", "name", "email")}
+    return {key: customer.get(key) for key in ("id", "name", "email", "workspace_id")}
 
 
 @app.route("/")
 @data_locked
 def storefront():
-    try:
-        products = read_products()
-    except (DatabaseError, OSError, ValueError, json.JSONDecodeError):
-        app.logger.exception("Unable to load public product catalogue")
-        products = []
-    return render_template("storefront.html", products=products)
+    if is_authenticated() or is_customer_authenticated():
+        return redirect(url_for("home"))
+    return redirect(url_for("customer_login"))
 
 
 @app.route("/shop")
 def shop():
-    return redirect(url_for("storefront"))
+    return redirect(url_for("customer_login"))
 
 
 @app.route("/account/register", methods=["GET", "POST"])
+@app.route("/register", methods=["GET", "POST"])
 @data_locked
 def customer_register():
     if is_customer_authenticated():
-        return redirect(url_for("customer_account"))
+        return redirect(url_for("home"))
     if request.method == "GET":
         return render_template("customer_auth.html", mode="register")
     if not secrets.compare_digest(
@@ -812,16 +853,18 @@ def customer_register():
     session.clear()
     session["role"] = "customer"
     session["customer_id"] = customer["id"]
+    session["workspace_id"] = customer.get("workspace_id") or customer["id"]
     session["customer_name"] = customer["name"]
     session["csrf_token"] = secrets.token_urlsafe(32)
-    return redirect(url_for("customer_account"))
+    return redirect(url_for("home"))
 
 
 @app.route("/account/login", methods=["GET", "POST"])
+@app.route("/login", methods=["GET", "POST"])
 @data_locked
 def customer_login():
     if is_customer_authenticated():
-        return redirect(url_for("customer_account"))
+        return redirect(url_for("home"))
     if request.method == "GET":
         return render_template("customer_auth.html", mode="login")
     if not secrets.compare_digest(
@@ -871,39 +914,28 @@ def customer_login():
     session.clear()
     session["role"] = "customer"
     session["customer_id"] = customer["id"]
+    session["workspace_id"] = customer.get("workspace_id") or customer["id"]
     session["customer_name"] = customer["name"]
     session["csrf_token"] = secrets.token_urlsafe(32)
-    return redirect(url_for("customer_account"))
+    return redirect(url_for("home"))
 
 
 @app.route("/account")
 @customer_required
 def customer_account():
-    try:
-        customer = _find_customer_by_id(session["customer_id"])
-    except DatabaseError:
-        app.logger.exception("Customer account lookup failed")
-        return "Customer account is temporarily unavailable.", 503
-    if customer is None:
-        session.clear()
-        return redirect(url_for("customer_login"))
-    return render_template(
-        "customer_account.html",
-        customer={
-            "name": customer["name"],
-            "email": customer["email"],
-        }
-    )
+    return redirect(url_for("home"))
 
 
 @app.route("/account/logout", methods=["POST"])
+@app.route("/logout", methods=["POST"])
 @customer_required
 def customer_logout():
     session.clear()
-    return redirect(url_for("storefront"))
+    return redirect(url_for("customer_login"))
 
 
 @app.route("/api/storefront/products", methods=["GET"])
+@login_required
 @data_locked
 def storefront_products():
     try:
@@ -941,7 +973,7 @@ def home():
 def get_products():
     try:
         if database_enabled():
-            return jsonify(DATABASE_STORE.list_products()), 200
+            return jsonify(DATABASE_STORE.list_products(current_workspace_id())), 200
 
         products = read_products()
         return jsonify(products), 200
@@ -987,7 +1019,7 @@ def get_sales():
         page_size = min(page_size, 100)
 
         if database_enabled():
-            result = DATABASE_STORE.list_sales(page=page, page_size=page_size)
+            result = DATABASE_STORE.list_sales(current_workspace_id(), page=page, page_size=page_size)
             sales = result["sales"]
             total = result["total"]
         else:
@@ -1029,7 +1061,7 @@ def get_sales():
 def get_dashboard():
     try:
         if database_enabled():
-            return jsonify(DATABASE_STORE.dashboard()), 200
+            return jsonify(DATABASE_STORE.dashboard(current_workspace_id())), 200
 
         products = read_products()
         sales = read_sales()
@@ -1285,7 +1317,7 @@ def checkout():
     if database_enabled():
         try:
             return jsonify(DATABASE_STORE.checkout(
-                data, idempotency_key, calculate_discount
+                data, idempotency_key, calculate_discount, current_workspace_id()
             )), 200
         except DatabaseConflictError as error:
             return jsonify({"error": str(error)}), 409
@@ -1296,7 +1328,8 @@ def checkout():
             return jsonify({"error": str(error)}), 400
 
     try:
-        state = _load_json_state()
+        state_file = _workspace_state_file()
+        state = _load_json_state(state_file)
         products = state["products"]
         sales = state["sales"]
 
@@ -1451,7 +1484,7 @@ def checkout():
         sales.append(sale_record)
         state["products"] = products
         state["sales"] = sales
-        _save_json_state(state)
+        _persist_workspace_state(state, state_file)
 
         return jsonify({
             "message": "Bill finalized successfully",
@@ -1499,7 +1532,7 @@ def add_product():
 
     if database_enabled():
         try:
-            DATABASE_STORE.add_product(product)
+            DATABASE_STORE.add_product(product, current_workspace_id())
             return jsonify({
                 "message": "Product added successfully",
                 "product": product
@@ -1570,7 +1603,7 @@ def update_product(product_id):
 
     if database_enabled():
         try:
-            if not DATABASE_STORE.update_product(product):
+            if not DATABASE_STORE.update_product(product, current_workspace_id()):
                 return jsonify({"error": "Product not found"}), 404
 
             return jsonify({
@@ -1622,7 +1655,7 @@ def update_product(product_id):
 def delete_product(product_id):
     if database_enabled():
         try:
-            deleted_product = DATABASE_STORE.delete_product(product_id)
+            deleted_product = DATABASE_STORE.delete_product(product_id, current_workspace_id())
 
             if deleted_product is None:
                 return jsonify({"error": "Product not found"}), 404

@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/midnight-paper-engineering-audit
+      - feature/unified-private-workspaces
   pull_request:
     branches:
       - main

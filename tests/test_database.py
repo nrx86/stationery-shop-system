@@ -117,7 +117,7 @@ def test_list_sales_paginates_and_batches_items(monkeypatch):
     store = PostgresStore("postgresql://unused")
     monkeypatch.setattr(store, "_connection", lambda: connection)
 
-    result = store.list_sales(page=2, page_size=25)
+    result = store.list_sales("workspace-test", page=2, page_size=25)
 
     assert result["total"] == 101
     assert len(result["sales"]) == 1
@@ -126,8 +126,9 @@ def test_list_sales_paginates_and_batches_items(monkeypatch):
     assert result["sales"][0]["items"][0]["quantity"] == 2
     assert len(connection.fake_cursor.queries) == 3
     assert "LIMIT %s OFFSET %s" in connection.fake_cursor.queries[1][0]
-    assert connection.fake_cursor.queries[1][1] == (25, 25)
-    assert "WHERE bill_id IN (%s)" in connection.fake_cursor.queries[2][0]
+    assert connection.fake_cursor.queries[1][1] == ("workspace-test", 25, 25)
+    assert "WHERE workspace_id = %s AND bill_id IN (%s)" in connection.fake_cursor.queries[2][0]
+    assert connection.fake_cursor.queries[2][1] == ("workspace-test", "BILL-1")
 
 
 
@@ -211,8 +212,8 @@ def test_migrate_applies_each_pending_version_once(monkeypatch):
 
     applied = store.migrate()
 
-    assert applied == [2, 3]
-    assert connection.applied == [2, 3]
+    assert applied == [2, 3, 4]
+    assert connection.applied == [2, 3, 4]
     assert connection.committed is True
     assert connection.closed is True
     assert connection.rolled_back is False

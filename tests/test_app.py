@@ -18,7 +18,7 @@ def client(monkeypatch):
 
     with app.test_client() as test_client:
         response = test_client.post(
-            "/login",
+            "/admin/login",
             json={
                 "username": "admin",
                 "password": "test-password"
@@ -34,11 +34,10 @@ def client(monkeypatch):
         yield test_client
 
 
-def test_homepage(client):
-    response = client.get("/")
-
+def test_homepage_redirects_to_authenticated_workspace(client):
+    response = client.get("/", follow_redirects=True)
     assert response.status_code == 200
-    assert b"Browse stationery" in response.data
+    assert b"Product Inventory" in response.data
 
 
 def test_admin_workspace_is_separate(client):
@@ -698,7 +697,7 @@ def test_login_rejects_invalid_credentials(monkeypatch):
 
     with app.test_client() as unauthenticated_client:
         response = unauthenticated_client.post(
-            "/login",
+            "/admin/login",
             json={
                 "username": "admin",
                 "password": "wrong-password"
@@ -912,15 +911,13 @@ def test_login_assets_are_external_and_local():
         response = unauthenticated_client.get("/login")
     html = response.get_data(as_text=True)
 
-    assert "/static/css/login.css" in html
-    assert "/static/js/login.js" in html
+    assert "/static/css/customer.css" in html
     assert "<style>" not in html
     assert "<script>" not in html
 
 
 def test_login_assets_are_served(client):
-    assert client.get("/static/css/login.css").status_code == 200
-    assert client.get("/static/js/login.js").status_code == 200
+    assert client.get("/static/css/customer.css").status_code == 200
 
 
 def test_sales_history_paginates_and_reports_metadata(client, tmp_path, monkeypatch):
@@ -1003,13 +1000,13 @@ def test_login_locks_after_five_failed_attempts(monkeypatch):
     with app.test_client() as unauthenticated_client:
         for attempt in range(4):
             response = unauthenticated_client.post(
-                "/login",
+                "/admin/login",
                 json={"username": "admin", "password": "wrong-password"}
             )
             assert response.status_code == 401
 
         response = unauthenticated_client.post(
-            "/login",
+            "/admin/login",
             json={"username": "admin", "password": "wrong-password"}
         )
 
@@ -1028,7 +1025,7 @@ def test_login_throttle_cannot_be_bypassed_by_changing_submitted_username(monkey
     with app.test_client() as unauthenticated_client:
         for username in ("first", "second", "third", "fourth", "fifth"):
             response = unauthenticated_client.post(
-                "/login",
+                "/admin/login",
                 json={"username": username, "password": "wrong-password"}
             )
 
@@ -1045,11 +1042,11 @@ def test_successful_login_clears_local_failed_attempts(monkeypatch):
 
     with app.test_client() as unauthenticated_client:
         failed = unauthenticated_client.post(
-            "/login",
+            "/admin/login",
             json={"username": "admin", "password": "wrong-password"}
         )
         success = unauthenticated_client.post(
-            "/login",
+            "/admin/login",
             json={"username": "admin", "password": "test-password"}
         )
 
@@ -1069,7 +1066,7 @@ def test_production_login_throttle_fails_closed_without_shared_database(monkeypa
 
     with app.test_client() as unauthenticated_client:
         response = unauthenticated_client.post(
-            "/login",
+            "/admin/login",
             json={"username": "admin", "password": "wrong-password"}
         )
 
@@ -1099,20 +1096,15 @@ def test_login_uses_midnight_paper_theme(client):
 
     html = response.get_data(as_text=True)
     assert 'content="#17191D"' in html
-    assert "/static/css/login.css" in html
+    assert "/static/css/customer.css" in html
 
 
-def test_login_script_uses_rendered_route_urls(client):
+def test_unified_login_links_to_registration(client):
     with app.test_client() as unauthenticated_client:
         page = unauthenticated_client.get("/login")
-        script = unauthenticated_client.get("/static/js/login.js")
-
     html = page.get_data(as_text=True)
-    javascript = script.get_data(as_text=True)
-    assert 'data-login-url="/login"' in html
-    assert 'data-home-url="/admin"' in html
-    assert "{{ url_for" not in javascript
-    assert "loginForm.dataset.loginUrl" in javascript
+    assert 'action=""' not in html
+    assert 'href="/register"' in html or 'Create an account' in html
 
 
 def test_inventory_table_exposes_accessible_status_and_field_limits(client):
@@ -1186,6 +1178,7 @@ def test_customer_registration_creates_persistent_local_account(client, tmp_path
     import app as app_module
 
     monkeypatch.setattr(app_module, "CUSTOMERS_FILE", tmp_path / "customers.json")
+    monkeypatch.setattr(app_module, "JSON_WORKSPACES_DIR", tmp_path / "workspaces")
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("VERCEL", raising=False)
     monkeypatch.setenv("APP_ENV", "development")
@@ -1204,16 +1197,17 @@ def test_customer_registration_creates_persistent_local_account(client, tmp_path
         "confirm_password": "correct-horse-battery",
     })
     assert response.status_code == 302
-    assert response.headers["Location"].endswith("/account")
+    assert response.headers["Location"].endswith("/admin")
     with customer.session_transaction() as session:
         assert session["role"] == "customer"
         assert session["customer_name"] == "Aarav"
         assert "authenticated" not in session
 
     account = customer.get("/account")
-    assert account.status_code == 200
-    assert b"Aarav" in account.data
-    assert b"aarav@example.com" in account.data
+    assert account.status_code == 302
+    assert account.headers["Location"].endswith("/admin")
+    workspace = customer.get("/admin")
+    assert workspace.status_code == 200
 
     stored = json.loads((tmp_path / "customers.json").read_text(encoding="utf-8"))
     assert len(stored) == 1
@@ -1246,10 +1240,10 @@ def test_customer_can_sign_in_again_with_same_password(client, tmp_path, monkeyp
         "password": "correct-horse-battery",
     })
     assert response.status_code == 302
-    assert response.headers["Location"].endswith("/account")
+    assert response.headers["Location"].endswith("/admin")
 
 
-def test_customer_session_cannot_access_admin_workspace_or_apis(client, tmp_path, monkeypatch):
+def test_customer_session_enters_its_private_workspace(client, tmp_path, monkeypatch):
     import app as app_module
 
     monkeypatch.setattr(app_module, "CUSTOMERS_FILE", tmp_path / "customers.json")
@@ -1274,10 +1268,10 @@ def test_customer_session_cannot_access_admin_workspace_or_apis(client, tmp_path
     })
 
     admin_page = customer.get("/admin")
-    assert admin_page.status_code == 302
-    assert admin_page.headers["Location"].endswith("/login")
+    assert admin_page.status_code == 200
     api_response = customer.get("/api/products")
-    assert api_response.status_code == 401
+    assert api_response.status_code == 200
+    assert api_response.get_json() == []
 
 
 def test_customer_registration_rejects_short_password(client, tmp_path, monkeypatch):
@@ -1301,3 +1295,53 @@ def test_customer_registration_rejects_short_password(client, tmp_path, monkeypa
     })
     assert response.status_code == 400
     assert b"at least 10 characters" in response.data.lower()
+
+
+def test_local_workspaces_do_not_share_inventory(client, tmp_path, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "CUSTOMERS_FILE", tmp_path / "customers.json")
+    monkeypatch.setattr(app_module, "JSON_WORKSPACES_DIR", tmp_path / "workspaces")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setenv("APP_ENV", "development")
+    app_module._save_local_customers([
+        {
+            "id": "workspace-owner-a",
+            "name": "Owner A",
+            "email": "a@example.com",
+            "password_hash": generate_password_hash("correct-horse-battery", method="scrypt"),
+        },
+        {
+            "id": "workspace-owner-b",
+            "name": "Owner B",
+            "email": "b@example.com",
+            "password_hash": generate_password_hash("correct-horse-battery", method="scrypt"),
+        },
+    ])
+
+    first = app_module.app.test_client()
+    first.get("/login")
+    with first.session_transaction() as session:
+        csrf_a = session["csrf_token"]
+    first.post("/login", data={"csrf_token": csrf_a, "email": "a@example.com", "password": "correct-horse-battery"})
+    with first.session_transaction() as session:
+        csrf_a = session["csrf_token"]
+    created = first.post(
+        "/api/products",
+        headers={"X-CSRF-Token": csrf_a},
+        json={"id": "A-001", "name": "Private Notebook", "price": 25, "quantity": 10},
+    )
+    assert created.status_code == 201
+
+    second = app_module.app.test_client()
+    second.get("/login")
+    with second.session_transaction() as session:
+        csrf_b = session["csrf_token"]
+    second.post("/login", data={"csrf_token": csrf_b, "email": "b@example.com", "password": "correct-horse-battery"})
+    other_inventory = second.get("/api/products")
+    assert other_inventory.status_code == 200
+    assert other_inventory.get_json() == []
+
+    own_inventory = first.get("/api/products")
+    assert [item["id"] for item in own_inventory.get_json()] == ["A-001"]
