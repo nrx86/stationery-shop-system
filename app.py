@@ -404,7 +404,7 @@ def login():
     return redirect(url_for("home"))
 
 
-@app.route("/logout", methods=["POST"])
+@app.route("/admin/logout", methods=["POST"])
 @login_required
 def logout():
     session.clear()
@@ -913,21 +913,6 @@ def customer_login():
 @customer_required
 def customer_account():
     return redirect(url_for("home"))
-    try:
-        customer = _find_customer_by_id(session["customer_id"])
-    except DatabaseError:
-        app.logger.exception("Customer account lookup failed")
-        return "Customer account is temporarily unavailable.", 503
-    if customer is None:
-        session.clear()
-        return redirect(url_for("customer_login"))
-    return render_template(
-        "customer_account.html",
-        customer={
-            "name": customer["name"],
-            "email": customer["email"],
-        }
-    )
 
 
 @app.route("/account/logout", methods=["POST"])
