@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#17191D">
+  <title>Customer Accounts | Stationery Desk</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/midnight-paper.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/admin-customers.css') }}">
+</head>
+<body class="accounts-page">
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">S.</span><span>Stationery Desk</span></div>
+    <div class="topbar-actions">
+      <span class="system-label">ADMINISTRATION</span>
+      <a class="secondary-btn" href="{{ url_for('home') }}">Back to workspace</a>
+    </div>
+  </header>
+  <main class="accounts-container">
+    <section class="accounts-heading">
+      <div>
+        <p class="eyebrow">ACCOUNT DIRECTORY</p>
+        <h1>Customer Accounts</h1>
+        <p class="subtitle">Review registered accounts and their latest successful sign-in.</p>
+      </div>
+      <div class="accounts-count"><strong>{{ account_count }}</strong><span>REGISTERED ACCOUNTS</span></div>
+    </section>
+    {% if error %}
+      <p class="accounts-alert" role="alert">{{ error }}</p>
+    {% else %}
+      <section class="accounts-table-card" aria-label="Registered customer accounts">
+        <div class="accounts-table-header">
+          <div><h2>Registered users</h2><p>Only account details are shown. Password data is never exposed.</p></div>
+          <span class="accounts-live-label"><i></i> LIVE DATABASE</span>
+        </div>
+        {% if customers %}
+          <div class="accounts-table-scroll" role="region" aria-label="Customer accounts table" tabindex="0">
+            <table class="accounts-table">
+              <thead><tr><th>Customer</th><th>Email address</th><th>Registered</th><th>Last sign-in</th></tr></thead>
+              <tbody>
+                {% for customer in customers %}
+                  <tr>
+                    <td><strong>{{ customer.name }}</strong></td>
+                    <td>{{ customer.email }}</td>
+                    <td>{{ customer.registered_at }}</td>
+                    <td><span class="login-status {{ 'login-status--pending' if customer.last_login_at == 'Not yet signed in' else '' }}">{{ customer.last_login_at }}</span></td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <div class="accounts-empty"><strong>No customer accounts yet</strong><p>New registrations will appear here automatically.</p></div>
+        {% endif %}
+      </section>
+    {% endif %}
+    <p class="accounts-footnote">Account registration and sign-in timestamps are displayed in India Standard Time (IST).</p>
+  </main>
+</body>
+</html>
