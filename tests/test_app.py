@@ -34,11 +34,10 @@ def client(monkeypatch):
         yield test_client
 
 
-def test_homepage(client):
-    response = client.get("/")
-
+def test_homepage_redirects_to_authenticated_workspace(client):
+    response = client.get("/", follow_redirects=True)
     assert response.status_code == 200
-    assert b"Browse stationery" in response.data
+    assert b"Product Inventory" in response.data
 
 
 def test_admin_workspace_is_separate(client):
